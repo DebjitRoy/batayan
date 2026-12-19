@@ -7,7 +7,7 @@ export default defineConfig({
     proxy: {
       '/api': {
         // target: 'https://majestic-olympic-82789.herokuapp.com',
-        target: 'https://tch4co3oq4.execute-api.us-east-1.amazonaws.com',
+        target: 'https://7kr60cpdt5.execute-api.us-east-1.amazonaws.com',
         changeOrigin: true,
         secure: true
       }

@@ -7,6 +7,9 @@ A client-rendered React MVP for a Bengali blog with home page, section listings,
 npm install
 npm run dev
 
+Vite proxies `/api` to production by default. For the local backend, set
+`$env:VITE_API_BASE_URL = "http://localhost:4100/api"` before starting Vite.
+
 ## Test
 
 npm test
@@ -44,7 +47,7 @@ Use a private S3 bucket for the React build and CloudFront for HTTPS, routing, a
    - Viewer protocol policy: redirect HTTP to HTTPS.
 
 5. Add the API origin and behavior. 
-   - Origin domain: `tch4co3oq4.execute-api.us-east-1.amazonaws.com`.
+   - Origin domain: `7kr60cpdt5.execute-api.us-east-1.amazonaws.com`.
    - Origin path: leave blank.
    - Behavior path pattern: `/api/*`.
    - Place `/api/*` above the default `*` behavior.
