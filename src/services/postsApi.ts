@@ -394,11 +394,22 @@ async function uploadPostImage(path: string, file: File, token: string) {
   return result.post;
 }
 
-export async function fetchAdminPage(token: string, page: number, limit: number, search: string, field: string, sortOrder: string) {
+export async function fetchAdminPage(
+  token: string,
+  page: number,
+  limit: number,
+  search: string,
+  field: string,
+  sortOrder: string,
+  postType = 'all',
+  status = 'all'
+) {
   const sortBy = field === 'section' ? 'postType' : field === 'postedDate' ? 'createdAt' : field;
   const query = new URLSearchParams({
     admin: 'true', expanded: 'true', page: String(page), limit: String(limit), sortBy, sortOrder, search
   });
+  if (postType !== 'all') query.set('postType', postType);
+  if (status !== 'all') query.set('status', status);
   const result = await requestJson<ApiListResponse<ApiPostListItem>>('/posts?' + query, {
     headers: authHeaders(token), cache: 'no-store'
   });

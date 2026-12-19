@@ -15,9 +15,18 @@ interface AdminPageProps {
 }
 
 const statusOptions = ['draft', 'published', 'archived'] as const;
+const postTypeOptions = [
+  { value: 'travel', label: 'Travel' },
+  { value: 'books', label: 'Essays' },
+  { value: 'miscl', label: 'Miscellaneous' },
+  { value: 'guest', label: 'Guest' },
+  { value: 'gallery', label: 'Photo Gallery' }
+];
 
 export default function AdminPage({ onDelete, onStatusChange, userToken }: AdminPageProps) {
   const [query, setQuery] = useState('');
+  const [postTypeFilter, setPostTypeFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
   const [orderBy, setOrderBy] = useState<keyof Post | 'postedDate'>('postedDate');
   const [order, setOrder] = useState<'asc' | 'desc'>('desc');
   const [page, setPage] = useState(0);
@@ -41,7 +50,16 @@ export default function AdminPage({ onDelete, onStatusChange, userToken }: Admin
     setFailed(false);
     const timer = window.setTimeout(async () => {
       try {
-        const result = await fetchAdminPage(userToken, page + 1, rowsPerPage, query.trim(), orderBy, order);
+        const result = await fetchAdminPage(
+          userToken,
+          page + 1,
+          rowsPerPage,
+          query.trim(),
+          orderBy,
+          order,
+          postTypeFilter,
+          statusFilter
+        );
         if (!active) return;
         setTotal(result.total);
         setAdminPosts(result.posts);
@@ -56,7 +74,7 @@ export default function AdminPage({ onDelete, onStatusChange, userToken }: Admin
       active = false;
       window.clearTimeout(timer);
     };
-  }, [userToken, page, rowsPerPage, query, orderBy, order, retry]);
+  }, [userToken, page, rowsPerPage, query, orderBy, order, postTypeFilter, statusFilter, retry]);
 
   const handleRequestSort = (property: keyof Post | 'postedDate') => {
     const isAsc = orderBy === property && order === 'asc';
@@ -132,6 +150,31 @@ export default function AdminPage({ onDelete, onStatusChange, userToken }: Admin
           নতুন পোস্ট তৈরি করুন
         </Button>
         <TextField size="small" placeholder="টাইটেল/ট্যাগ/বিবরণ খুঁজুন" value={query} onChange={(e) => { setQuery(e.target.value); setPage(0); }} sx={{ minWidth: 220 }} />
+        <TextField
+          select
+          size="small"
+          label="Post type"
+          value={postTypeFilter}
+          onChange={event => { setPostTypeFilter(event.target.value); setPage(0); }}
+          sx={{ minWidth: 160 }}
+        >
+          <MenuItem value="all">All post types</MenuItem>
+          {postTypeOptions.map(option => (
+            <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>
+          ))}
+        </TextField>
+        <TextField
+          select
+          size="small"
+          label="Status"
+          value={statusFilter}
+          onChange={event => { setStatusFilter(event.target.value); setPage(0); }}
+          sx={{ minWidth: 140 }}
+        >
+          <MenuItem value="all">All statuses</MenuItem>
+          <MenuItem value="draft">Draft</MenuItem>
+          <MenuItem value="published">Published</MenuItem>
+        </TextField>
       </Box>
 
       <TableContainer component={Paper} elevation={2} sx={{ overflowX: 'auto' }}>

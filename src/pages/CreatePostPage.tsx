@@ -26,6 +26,7 @@ import { CreatePostInput, SeriesItem, checkGrammerForSections, getWorkerData, fe
 import SpellcheckIcon from '@mui/icons-material/Spellcheck';
 import { extractGrammarSuggestions } from '../utils/workerResults';
 import { Post } from '../types';
+import SectionBodyInput from '../components/SectionBodyInput';
 
 function SectionCheck({ id, text, token, onResult }: {
   id: string;
@@ -644,17 +645,13 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
                 <AccordionDetails>
                   <Paper sx={{ p: 2 }} elevation={0}>
                     <TextField label="Section header" value={sec.header} onChange={(e) => setSectionsState((s) => s.map((x) => (x.id === sec.id ? { ...x, header: e.target.value } : x)))} fullWidth sx={{ mt: 1 }} />
-                    <TextField 
-                      label="Body" 
-                      value={sec.body} 
-                      onChange={(e) => setSectionsState(current => current.map(x => x.id === sec.id ? {
-                        ...x, body: e.target.value, grammarSuggestion: undefined,
+                    <SectionBodyInput
+                      value={sec.body}
+                      maxLength={SECTION_MAX_LENGTH}
+                      onChange={body => setSectionsState(current => current.map(x => x.id === sec.id ? {
+                        ...x, body, grammarSuggestion: undefined,
                         grammarAccepted: false, grammarOriginalBody: undefined
                       } : x))}
-                      multiline rows={10} 
-                      fullWidth sx={{ mt: 1 }}
-                      inputProps={{ maxLength: SECTION_MAX_LENGTH }}
-                      helperText={`${sec.body.length}/${SECTION_MAX_LENGTH}`} 
                     />
 
                     <SectionCheck
