@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -22,8 +22,61 @@ import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import DeleteIcon from '@mui/icons-material/Delete';
 import AddIcon from '@mui/icons-material/Add';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import { CreatePostInput, SeriesItem, createSummary, fetchSeriesList, normalizePostType } from '../services/postsApi';
+import { CreatePostInput, SeriesItem, checkGrammerForSections, getWorkerData, fetchSeriesList, normalizePostType } from '../services/postsApi';
+import SpellcheckIcon from '@mui/icons-material/Spellcheck';
+import { extractGrammarSuggestions } from '../utils/workerResults';
 import { Post } from '../types';
+
+function SectionCheck({ id, text, token, onResult }: {
+  id: string;
+  text: string;
+  token: string;
+  onResult: (suggestion?: SectionState['grammarSuggestion']) => void;
+}) {
+  const [state, setState] = useState<'idle' | 'checking' | 'clean' | 'failed'>('idle');
+  const request = useRef(0);
+  useEffect(() => {
+    setState('idle');
+    return () => { request.current++; };
+  }, [id, text, token]);
+
+  const check = async () => {
+    const current = ++request.current;
+    setState('checking');
+    onResult();
+    try {
+      const jobId = await checkGrammerForSections([{ id, text }], token);
+      for (let attempt = 0; attempt < 60; attempt++) {
+        if (current !== request.current) return;
+        const job = await getWorkerData(jobId, token);
+        if (current !== request.current) return;
+        if (job.status === 'failed') break;
+        if (job.status === 'completed') {
+          const suggestions = extractGrammarSuggestions(job);
+          const match = suggestions.find(item => item.sectionId === id);
+          if (suggestions.length && !match?.suggestion.trim()) break;
+          onResult(match);
+          setState(match ? 'idle' : 'clean');
+          return;
+        }
+        await new Promise(resolve => window.setTimeout(resolve, 2000));
+      }
+    } catch {
+      // Allow another check without losing the author's text.
+    }
+    if (current === request.current) setState('failed');
+  };
+
+  return (
+    <Box aria-live="polite">
+      <Button type="button" startIcon={<SpellcheckIcon />} disabled={!text.trim() || state === 'checking'} onClick={check}>
+        {state === 'checking' ? 'পরীক্ষা চলছে…' : 'বানান ও ব্যাকরণ পরীক্ষা'}
+      </Button>
+      {state === 'clean' && <Alert severity="success">কোনো সংশোধনের প্রয়োজন নেই।</Alert>}
+      {state === 'failed' && <Alert severity="error">পরীক্ষা করা যায়নি। আবার চেষ্টা করুন।</Alert>}
+    </Box>
+  );
+}
 
 interface CreatePostPageProps {
   onCreate: (post: CreatePostInput) => Promise<void>;
@@ -31,10 +84,7 @@ interface CreatePostPageProps {
   generatedSummary?: string | null;
   summaryPending?: boolean;
   summaryError?: string | null;
-  grammarPending?: boolean;
-  grammarError?: string | null;
-  grammarCompleted?: boolean;
-  grammarSuggestions?: Array<{ sectionId: string; suggestion: string; reason: string }>;
+  userToken: string;
   clearSummary?: () => void;
 }
 
@@ -43,6 +93,7 @@ interface SectionState {
   header: string;
   body: string;
   imageFile: File | null;
+  image?: string;
   imagePreview?: string;
   imageCaption?: string;
   videoLink?: string;
@@ -64,6 +115,11 @@ const buildSectionsState = (post?: Post): SectionState[] => {
     return [{ id: `sec-${Date.now()}`, header: '', body: '', imageFile: null }];
   }
 
+  if (post.editorSections) {
+    return post.editorSections.length
+      ? post.editorSections.map(section => ({ ...section, imageFile: null }))
+      : [{ id: 'sec-empty', header: '', body: '', imageFile: null }];
+  }
   const sections: SectionState[] = [];
 
   for (let index = 0; index < post.sections.length; index += 1) {
@@ -102,7 +158,7 @@ const buildSectionsState = (post?: Post): SectionState[] => {
     : [{ id: `sec-${Date.now()}`, header: '', body: '', imageFile: null }];
 };
 
-export default function CreatePostPage({ onCreate, editingPost, generatedSummary, summaryPending, summaryError, grammarPending, grammarError, grammarCompleted = false, grammarSuggestions = [], clearSummary }: CreatePostPageProps) {
+export default function CreatePostPage({ onCreate, editingPost, generatedSummary, summaryPending, summaryError, userToken, clearSummary }: CreatePostPageProps) {
   const isEditMode = Boolean(editingPost);
   const [title, setTitle] = useState(editingPost?.title ?? '');
   const [summary, setSummary] = useState(editingPost?.summary ?? '');
@@ -133,26 +189,7 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
   const [sectionsState, setSectionsState] = useState(buildSectionsState(editingPost));
   const [expandedSection, setExpandedSection] = useState<string | false>(sectionsState?.[0]?.id ?? false);
 
-  const isAiPending = summaryPending || grammarPending;
 
-  useEffect(() => {
-    setSectionsState((current) =>
-      current.map((section) => {
-        const suggestion = grammarSuggestions.find((item) => item.sectionId === section.id);
-        if (!suggestion) {
-          return { ...section, grammarSuggestion: undefined };
-        }
-
-        return {
-          ...section,
-          grammarSuggestion: { suggestion: suggestion.suggestion, reason: suggestion.reason },
-          grammarOriginalBody: section.grammarOriginalBody ?? section.body,
-          grammarAccepted: section.grammarAccepted
-        };
-      })
-    );
-  }, [grammarSuggestions]);
-  console.log( {  grammarSuggestions, sectionsState } );
 
   useEffect(() => {
     if (!editingPost) {
@@ -238,7 +275,7 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
   }, [sectionsState]);
 
   const isSeriesValid = !seriesEnabled || (seriesMode === 'existing' ? Boolean(selectedSeriesId) : Boolean(newSeriesTitle.trim() && newSeriesDescription.trim()));
-  const showGrammarButton = status === 'draft' && isEditMode && sectionsState.some((section) => section.body.trim()) ;
+
 
   const handleUndoSummarySuggestion = () => {
     setSummary(summaryOriginalBody);
@@ -298,6 +335,10 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
   }, [generatedSummary]);
 
   const submit = async () => {
+    if (heroImageError || Object.values(sectionImageErrors).some(Boolean)) {
+      setSubmitError('Please correct the image errors before saving.');
+      return;
+    }
     if (!title || (!heroFile && !heroImage) || !isSeriesValid) return;
 
     const newPost: CreatePostInput = {
@@ -326,6 +367,7 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
           header: s.header,
           content: s.body,
           imageFile: s.imageFile,
+          image: s.image,
           imgDescription: s.imageCaption,
           video,
           videoDescription: s.videoCaption
@@ -404,9 +446,11 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
     }
 
     setSectionImageErrors((errors) => ({ ...errors, [id]: '' }));
+    setSectionsState(current => current.map(sec => sec.id === id ? { ...sec, imageFile: file } : sec));
     const reader = new FileReader();
     reader.onload = () => {
-      setSectionsState((s) => s.map((sec) => (sec.id === id ? { ...sec, imageFile: file, imagePreview: String(reader.result) } : sec)));
+      setSectionsState(current => current.map(sec => sec.id === id && sec.imageFile === file
+        ? { ...sec, imagePreview: String(reader.result) } : sec));
     };
     reader.readAsDataURL(file);
   };
@@ -603,13 +647,25 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
                     <TextField 
                       label="Body" 
                       value={sec.body} 
-                      onChange={(e) => setSectionsState((s) => s.map((x) => (x.id === sec.id ? { ...x, body: e.target.value } : x)))} 
+                      onChange={(e) => setSectionsState(current => current.map(x => x.id === sec.id ? {
+                        ...x, body: e.target.value, grammarSuggestion: undefined,
+                        grammarAccepted: false, grammarOriginalBody: undefined
+                      } : x))}
                       multiline rows={10} 
                       fullWidth sx={{ mt: 1 }}
                       inputProps={{ maxLength: SECTION_MAX_LENGTH }}
                       helperText={`${sec.body.length}/${SECTION_MAX_LENGTH}`} 
                     />
 
+                    <SectionCheck
+                      id={sec.id}
+                      text={sec.body}
+                      token={userToken}
+                      onResult={suggestion => setSectionsState(current => current.map(x =>
+                        x.id === sec.id && x.body === sec.body
+                          ? { ...x, grammarSuggestion: suggestion, grammarOriginalBody: x.body, grammarAccepted: false }
+                          : x))}
+                    />
                     {sec.grammarSuggestion && (
                       <Box sx={{ mt: 2, p: 2, borderRadius: 2, border: '1px solid rgba(0,0,0,0.12)', bgcolor: 'rgba(25, 118, 210, 0.06)' }}>
                         <Typography variant="subtitle2" sx={{ mb: 1, fontWeight: 600 }}>প্রস্তাবিত সংশোধন</Typography>
@@ -731,32 +787,14 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
           </Button>
         )}
         <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 1.5, alignItems: 'center' }}>
-          {(grammarPending || summaryPending) && (
+          {summaryPending && (
             <Typography variant="body2" sx={{ color: 'info.main', display: 'flex', alignItems: 'center', gap: 1 }}>
               <AutoAwesomeIcon fontSize="small" sx={{ animation: 'spin 2s linear infinite', '@keyframes spin': { from: { transform: 'rotate(0deg)' }, to: { transform: 'rotate(360deg)' } } }} />
               AI আপনার পোস্ট প্রক্রিয়া করছে...
             </Typography>
           )}
         </Box>
-        {grammarError && <Alert severity="error" sx={{ mt: 1 }}>{grammarError}</Alert>}
-        {grammarSuggestions.length > 0 && (
-          <Box sx={{ mt: 1 }}>
-            <Typography variant="subtitle2" sx={{ mb: 1 }}>পরামর্শ</Typography>
-            <Stack spacing={1.5}>
-              {grammarSuggestions.map((suggestion) => {
-                const section = sectionsState.find((item) => item.id === suggestion.sectionId);
-                const sectionLabel = section?.header?.trim() || `Section ${sectionsState.findIndex((item) => item.id === suggestion.sectionId) + 1}`;
 
-                return (
-                  <Alert key={`${suggestion.sectionId}-${suggestion.suggestion}`} severity="info" sx={{ alignItems: 'flex-start' }}>
-                    <Typography variant="subtitle2">{sectionLabel}</Typography>
-                    <Typography variant="body2">কারণ: {suggestion.reason}</Typography>
-                  </Alert>
-                );
-              })}
-            </Stack>
-          </Box>
-        )}
       </Stack>
     </Paper>
   );

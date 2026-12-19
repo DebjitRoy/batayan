@@ -83,6 +83,7 @@ interface AuthResponse {
 }
 
 export interface CreatePostSectionInput {
+  image?: string;
   header: string;
   content: string;
   imageFile?: File | null;
@@ -279,6 +280,16 @@ const mapPost = (post: ApiPost): Post => {
     series: seriesData,
     tags: post.searchBy?.map((tag) => tag.trim()).filter(Boolean) ?? [],
     sections: mapSections(post),
+    editorSections: post.content?.map(block => ({
+      id: block._id,
+      header: block.header ?? '',
+      body: block.content ?? '',
+      image: block.image ?? '',
+      imagePreview: block.image ? imageUrl(block.image) : undefined,
+      imageCaption: block.imgDescription ?? '',
+      videoLink: block.video ?? '',
+      videoCaption: block.videoDescription ?? ''
+    })),
     comments: []
   };
 };
@@ -351,6 +362,49 @@ const fileToBase64 = (file: File) =>
     reader.readAsDataURL(file);
   });
 
+async function uploadPostImage(path: string, file: File, token: string) {
+  // The bucket permits browser PUTs from the production site only.
+  const direct = window.location.origin === 'https://d2ou81s2ipgc0n.cloudfront.net';
+  const metadata = { fileName: file.name, contentType: file.type };
+  const result = await requestJson<{ uploadUrl?: string; post?: ApiPost }>(path, {
+    method: 'PUT',
+    headers: authHeaders(token),
+    body: JSON.stringify({
+      ...metadata,
+      phase: direct ? 'prepare' : undefined,
+      dataBase64: direct ? undefined : await fileToBase64(file)
+    })
+  });
+  if (direct) {
+    if (!result.uploadUrl) throw new Error('Missing image upload URL');
+    const response = await fetch(result.uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': file.type },
+      body: file
+    });
+    if (!response.ok) throw new Error(`Image upload failed (${response.status})`);
+    const saved = await requestJson<{ post: ApiPost }>(path, {
+      method: 'PUT',
+      headers: authHeaders(token),
+      body: JSON.stringify({ ...metadata, phase: 'complete' })
+    });
+    return saved.post;
+  }
+  if (!result.post) throw new Error('Missing post after image upload');
+  return result.post;
+}
+
+export async function fetchAdminPage(token: string, page: number, limit: number, search: string, field: string, sortOrder: string) {
+  const sortBy = field === 'section' ? 'postType' : field === 'postedDate' ? 'createdAt' : field;
+  const query = new URLSearchParams({
+    admin: 'true', expanded: 'true', page: String(page), limit: String(limit), sortBy, sortOrder, search
+  });
+  const result = await requestJson<ApiListResponse<ApiPostListItem>>('/posts?' + query, {
+    headers: authHeaders(token), cache: 'no-store'
+  });
+  return { posts: result.items.map(mapPost), total: result.total ?? result.items.length };
+}
+
 export async function fetchPosts(
   limit = DEFAULT_LIST_LIMIT,
   postType?: string,
@@ -379,6 +433,7 @@ export async function fetchPosts(
   if (status && status !== 'all') {
     query.set('status', status);
   }
+  if (normalizedPostType) query.set('postType', normalizedPostType);
 
   const response = await requestJson<ApiListResponse<ApiPostListItem>>(`/posts?${query.toString()}`);
   let posts = response.items.map(mapPost);
@@ -452,7 +507,7 @@ export async function createPost(input: CreatePostInput, token: string): Promise
       content: input.content.map((section) => ({
         header: section.header,
         content: section.content,
-        image: '',
+        image: section.image ?? '',
         imgDescription: section.imgDescription ?? '',
         video: section.video ?? '',
         videoDescription: section.videoDescription ?? ''
@@ -467,32 +522,15 @@ export async function createPost(input: CreatePostInput, token: string): Promise
   let currentPost = createdPost;
 
   if (input.heroImageFile) {
-    const uploadResponse = await requestJson<{ imageUrl: string; post: ApiPost }>(`/posts/${createdPost._id}/upload`, {
-      method: 'PUT',
-      headers: authHeaders(token),
-      body: JSON.stringify({
-        fileName: input.heroImageFile.name,
-        contentType: input.heroImageFile.type,
-        dataBase64: await fileToBase64(input.heroImageFile)
-      })
-    });
-    currentPost = uploadResponse.post;
+    currentPost = await uploadPostImage(`/posts/${createdPost._id}/upload`, input.heroImageFile, token);
   }
 
   for (const [index, section] of input.content.entries()) {
     const sectionId = currentPost.content?.[index]?._id ?? createdPost.content?.[index]?._id;
-    if (!section.imageFile || !sectionId) continue;
+    if (!section.imageFile) continue;
+    if (!sectionId) throw new Error('Missing section for image upload');
 
-    const uploadResponse = await requestJson<{ imageUrl: string; post: ApiPost }>(`/posts/${createdPost._id}/sectionupload/${sectionId}`, {
-      method: 'PUT',
-      headers: authHeaders(token),
-      body: JSON.stringify({
-        fileName: section.imageFile.name,
-        contentType: section.imageFile.type,
-        dataBase64: await fileToBase64(section.imageFile)
-      })
-    });
-    currentPost = uploadResponse.post;
+    currentPost = await uploadPostImage(`/posts/${createdPost._id}/sectionupload/${sectionId}`, section.imageFile, token);
   }
 
   return {
@@ -531,7 +569,7 @@ export async function updatePost(postId: string, input: CreatePostInput, token: 
       content: input.content.map((section) => ({
         header: section.header,
         content: section.content,
-        image: '',
+        image: section.image ?? '',
         imgDescription: section.imgDescription ?? '',
         video: section.video ?? '',
         videoDescription: section.videoDescription ?? ''
@@ -546,32 +584,15 @@ export async function updatePost(postId: string, input: CreatePostInput, token: 
   let currentPost = updatedPost;
 
   if (input.heroImageFile) {
-    const uploadResponse = await requestJson<{ imageUrl: string; post: ApiPost }>(`/posts/${postId}/upload`, {
-      method: 'PUT',
-      headers: authHeaders(token),
-      body: JSON.stringify({
-        fileName: input.heroImageFile.name,
-        contentType: input.heroImageFile.type,
-        dataBase64: await fileToBase64(input.heroImageFile)
-      })
-    });
-    currentPost = uploadResponse.post;
+    currentPost = await uploadPostImage(`/posts/${postId}/upload`, input.heroImageFile, token);
   }
 
   for (const [index, section] of input.content.entries()) {
     const sectionId = currentPost.content?.[index]?._id;
-    if (!section.imageFile || !sectionId) continue;
+    if (!section.imageFile) continue;
+    if (!sectionId) throw new Error('Missing section for image upload');
 
-    const uploadResponse = await requestJson<{ imageUrl: string; post: ApiPost }>(`/posts/${postId}/sectionupload/${sectionId}`, {
-      method: 'PUT',
-      headers: authHeaders(token),
-      body: JSON.stringify({
-        fileName: section.imageFile.name,
-        contentType: section.imageFile.type,
-        dataBase64: await fileToBase64(section.imageFile)
-      })
-    });
-    currentPost = uploadResponse.post;
+    currentPost = await uploadPostImage(`/posts/${postId}/sectionupload/${sectionId}`, section.imageFile, token);
   }
 
   return {

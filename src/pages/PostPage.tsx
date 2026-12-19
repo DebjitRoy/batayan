@@ -16,8 +16,7 @@ interface PostPageProps {
 
 export default function PostPage({ posts, isLoadingPosts, userToken }: PostPageProps) {
   const { postId } = useParams<{ postId: string }>();
-  const listPost = useMemo(() => posts.find((item) => item.id === postId), [posts, postId]);
-  const [post, setPost] = useState<Post | undefined>(listPost);
+  const [post, setPost] = useState<Post>();
   const [comments, setComments] = useState<CommentItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,9 +70,6 @@ export default function PostPage({ posts, isLoadingPosts, userToken }: PostPageP
     return seriesItems.filter((it) => it.postId !== post.id && (it.part ?? 0) > (post.series?.part ?? 0)).sort((a, b) => (a.part ?? 0) - (b.part ?? 0));
   }, [post, seriesItems]);
 
-  useEffect(() => {
-    setPost(listPost);
-  }, [listPost]);
 
   // Scroll to top whenever the postId changes (navigating to a new post)
   useEffect(() => {
@@ -89,6 +85,7 @@ export default function PostPage({ posts, isLoadingPosts, userToken }: PostPageP
 
     let isMounted = true;
     setIsLoading(true);
+    setPost(undefined);
     setError(null);
 
     Promise.all([fetchPost(postId), fetchComments(postId)])

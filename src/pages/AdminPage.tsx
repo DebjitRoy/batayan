@@ -1,29 +1,33 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Box, Typography, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Paper, Button, IconButton, Tooltip, TextField, TableSortLabel, TablePagination, Select, MenuItem, Dialog, DialogTitle, DialogContent, DialogActions, Card, CardContent, CircularProgress, Stack } from '@mui/material';
+import { useEffect, useState } from 'react';
+import { Alert, Skeleton, Box, Typography, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Paper, Button, IconButton, Tooltip, TextField, TableSortLabel, TablePagination, Select, MenuItem, Dialog, DialogTitle, DialogContent, DialogActions, Card, CardContent, CircularProgress, Stack } from '@mui/material';
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
 import CommentIcon from '@mui/icons-material/Comment';
 import { CommentItem, Post } from '../types';
 import { Link } from 'react-router-dom';
-import { fetchPosts, fetchComments, replyToComment } from '../services/postsApi';
+import { fetchAdminPage, fetchComments, replyToComment } from '../services/postsApi';
 
 interface AdminPageProps {
-  posts: Post[];
+
   onDelete: (id: string) => Promise<void> | void;
   onStatusChange: (id: string, status: string) => Promise<void> | void;
-  userToken?: string;
+  userToken: string;
 }
 
 const statusOptions = ['draft', 'published', 'archived'] as const;
 
-export default function AdminPage({ posts, onDelete, onStatusChange, userToken }: AdminPageProps) {
+export default function AdminPage({ onDelete, onStatusChange, userToken }: AdminPageProps) {
   const [query, setQuery] = useState('');
   const [orderBy, setOrderBy] = useState<keyof Post | 'postedDate'>('postedDate');
   const [order, setOrder] = useState<'asc' | 'desc'>('desc');
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(10);
   const [deleteTarget, setDeleteTarget] = useState<Post | null>(null);
-  const [adminPosts, setAdminPosts] = useState<Post[] | null>(null);
+  const [paginated, setAdminPosts] = useState<Post[]>([]);
+  const [total, setTotal] = useState(0);
+  const [retry, setRetry] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [viewingPostComments, setViewingPostComments] = useState<Post | null>(null);
   const [postComments, setPostComments] = useState<CommentItem[]>([]);
   const [loadingComments, setLoadingComments] = useState(false);
@@ -32,51 +36,27 @@ export default function AdminPage({ posts, onDelete, onStatusChange, userToken }
   const [submittingReply, setSubmittingReply] = useState(false);
 
   useEffect(() => {
-    let isMounted = true;
-
-    fetchPosts(100, undefined, undefined, 'all', true)
-      .then((results) => {
-        if (!isMounted) return;
-        setAdminPosts(results);
-      })
-      .catch(() => {
-        if (!isMounted) return;
-        setAdminPosts(posts);
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, [posts]);
-
-  const displayedPosts = adminPosts ?? posts;
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return displayedPosts.slice();
-    return displayedPosts.filter((p) => {
-      const hay = `${p.title} ${p.summary || ''} ${p.tags?.join(' ') || ''} ${p.section}`.toLowerCase();
-      return hay.includes(q);
-    });
-  }, [displayedPosts, query]);
-
-  const sorted = useMemo(() => {
-    const arr = filtered.slice();
-    arr.sort((a, b) => {
-      let cmp = 0;
-      if (orderBy === 'postedDate') {
-        cmp = new Date(a.postedDate).getTime() - new Date(b.postedDate).getTime();
-      } else {
-        const va = (a[orderBy] as any) || '';
-        const vb = (b[orderBy] as any) || '';
-        cmp = String(va).localeCompare(String(vb));
+    let active = true;
+    setLoading(true);
+    setFailed(false);
+    const timer = window.setTimeout(async () => {
+      try {
+        const result = await fetchAdminPage(userToken, page + 1, rowsPerPage, query.trim(), orderBy, order);
+        if (!active) return;
+        setTotal(result.total);
+        setAdminPosts(result.posts);
+        if (page && !result.posts.length) setPage(0);
+      } catch {
+        if (active) setFailed(true);
+      } finally {
+        if (active) setLoading(false);
       }
-      return order === 'asc' ? cmp : -cmp;
-    });
-    return arr;
-  }, [filtered, orderBy, order]);
-
-  const paginated = useMemo(() => sorted.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage), [sorted, page, rowsPerPage]);
+    }, query ? 300 : 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [userToken, page, rowsPerPage, query, orderBy, order, retry]);
 
   const handleRequestSort = (property: keyof Post | 'postedDate') => {
     const isAsc = orderBy === property && order === 'asc';
@@ -88,16 +68,14 @@ export default function AdminPage({ posts, onDelete, onStatusChange, userToken }
   const handleConfirmDelete = async () => {
     if (deleteTarget) {
       await onDelete(deleteTarget.id);
-      setAdminPosts((current) => current?.filter((post) => post.id !== deleteTarget.id) ?? null);
+      setRetry(value => value + 1);
       setDeleteTarget(null);
     }
   };
 
   const handleStatusChange = async (postId: string, status: string) => {
     await onStatusChange(postId, status);
-    setAdminPosts((current) =>
-      current?.map((post) => (post.id === postId ? { ...post, status } : post)) ?? null
-    );
+    setAdminPosts(current => current.map(post => post.id === postId ? { ...post, status } : post));
   };
 
   const openCommentsDialog = async (post: Post) => {
@@ -188,7 +166,15 @@ export default function AdminPage({ posts, onDelete, onStatusChange, userToken }
             </TableRow>
           </TableHead>
           <TableBody>
-            {paginated.map((post) => (
+            {loading ? (
+              <TableRow><TableCell colSpan={6}><Skeleton height={60} /></TableCell></TableRow>
+            ) : failed ? (
+              <TableRow><TableCell colSpan={6}>
+                <Alert severity="error" action={<Button onClick={() => setRetry(value => value + 1)}>আবার চেষ্টা করুন</Button>}>
+                  পোস্টের তালিকা লোড করা যায়নি।
+                </Alert>
+              </TableCell></TableRow>
+            ) : paginated.map((post) => (
               <TableRow key={post.id}>
                 <TableCell>{post.title}</TableCell>
                 <TableCell>{post.section}</TableCell>
@@ -232,7 +218,7 @@ export default function AdminPage({ posts, onDelete, onStatusChange, userToken }
         </Table>
         <TablePagination
           component="div"
-          count={sorted.length}
+          count={total}
           page={page}
           onPageChange={(_, newPage) => setPage(newPage)}
           rowsPerPage={rowsPerPage}

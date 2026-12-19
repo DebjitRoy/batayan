@@ -45,6 +45,16 @@ export interface Post {
   series?: Series;
   tags: string[];
   sections: ContentSection[];
+  editorSections?: {
+    id: string;
+    header: string;
+    body: string;
+    image?: string;
+    imagePreview?: string;
+    imageCaption?: string;
+    videoLink?: string;
+    videoCaption?: string;
+  }[];
   comments: CommentItem[];
 }
 
