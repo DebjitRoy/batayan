@@ -32,3 +32,45 @@ it('checks only on request, supports accept and undo, and reports a clean check'
   expect(await screen.findByText('কোনো সংশোধনের প্রয়োজন নেই।')).toBeTruthy();
   expect(save).not.toHaveBeenCalled();
 });
+
+it('keeps long text and restores AI features at 2000 characters', () => {
+  vi.spyOn(api, 'fetchSeriesList').mockResolvedValue([]);
+  render(<CreatePostPage userToken="token" onCreate={vi.fn()} />);
+  const body = screen.getByLabelText('Body');
+  const check = screen.getByText('বানান ও ব্যাকরণ পরীক্ষা');
+  const summary = screen.getByLabelText('সারাংশ');
+  const limit = 'ক'.repeat(2000);
+  expect(body).not.toHaveAttribute('maxlength');
+  fireEvent.change(body, { target: { value: limit + 'খ' } });
+  expect(body).toHaveValue(limit + 'খ');
+  expect(check).toBeDisabled();
+  expect(summary).toBeRequired();
+  expect(screen.getByText(/স্বয়ংক্রিয় সারাংশ তৈরি বন্ধ/)).toBeTruthy();
+  fireEvent.change(body, { target: { value: limit } });
+  expect(check).toBeEnabled();
+  expect(summary).not.toBeRequired();
+  expect(screen.queryByText(/স্বয়ংক্রিয় সারাংশ তৈরি বন্ধ/)).toBeNull();
+});
+
+it('removes a saved section image and a new upload without losing the text', async () => {
+  vi.spyOn(api, 'fetchSeriesList').mockResolvedValue([]);
+  const save = vi.fn();
+  render(<CreatePostPage userToken="token" onCreate={save} editingPost={{
+    id: 'post', title: 'Title', summary: 'Summary', heroImage: 'hero.jpg',
+    addedDate: '2026-01-01', postedDate: '2026-01-01', section: 'travel', type: 'travel',
+    tags: [], comments: [], sections: [],
+    editorSections: [{ id: 'one', header: '', body: 'Keep me', image: 'old.jpg',
+      imagePreview: '/old.jpg', imageCaption: 'Old caption' }]
+  }} />);
+  fireEvent.click(screen.getByText('Remove image'));
+  expect(screen.queryByAltText('section preview')).toBeNull();
+  fireEvent.change(screen.getByLabelText('Choose image'), {
+    target: { files: [new File(['photo'], 'new.jpg', { type: 'image/jpeg' })] }
+  });
+  expect(await screen.findByLabelText('Image description')).toHaveValue('');
+  fireEvent.click(screen.getByText('Remove image'));
+  fireEvent.click(screen.getByText('পরিবর্তন সংরক্ষণ করুন'));
+  expect(save.mock.calls[0][0].content[0]).toMatchObject({
+    content: 'Keep me', image: '', imageFile: null, imgDescription: ''
+  });
+});

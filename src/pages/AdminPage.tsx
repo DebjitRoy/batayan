@@ -4,7 +4,7 @@ import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
 import CommentIcon from '@mui/icons-material/Comment';
 import { CommentItem, Post } from '../types';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { fetchAdminPage, fetchComments, replyToComment } from '../services/postsApi';
 
 interface AdminPageProps {
@@ -24,6 +24,7 @@ const postTypeOptions = [
 ];
 
 export default function AdminPage({ onDelete, onStatusChange, userToken }: AdminPageProps) {
+  const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [postTypeFilter, setPostTypeFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -218,12 +219,12 @@ export default function AdminPage({ onDelete, onStatusChange, userToken }: Admin
                 </Alert>
               </TableCell></TableRow>
             ) : paginated.map((post) => (
-              <TableRow key={post.id}>
+              <TableRow key={post.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate(`/create?edit=${post.id}`)}>
                 <TableCell>{post.title}</TableCell>
                 <TableCell>{post.section}</TableCell>
                 <TableCell>{post.series?.title || '-'}</TableCell>
                 <TableCell>{post.series?.part ?? '-'}</TableCell>
-                <TableCell>
+                <TableCell onClick={event => event.stopPropagation()} sx={{ cursor: 'default' }}>
                   <Select
                     size="small"
                     value={post.status ?? 'published'}
@@ -238,7 +239,7 @@ export default function AdminPage({ onDelete, onStatusChange, userToken }: Admin
                   </Select>
                 </TableCell>
                 <TableCell>{post.postedDate}</TableCell>
-                <TableCell>
+                <TableCell onClick={event => event.stopPropagation()} sx={{ cursor: 'default' }}>
                   <Tooltip title="সম্পাদনা">
                     <IconButton component={Link} to={`/create?edit=${post.id}`} size="small" aria-label="edit">
                       <EditIcon />
@@ -278,8 +279,8 @@ export default function AdminPage({ onDelete, onStatusChange, userToken }: Admin
           </Typography>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setDeleteTarget(null)}>বাতিল</Button>
-          <Button color="error" onClick={handleConfirmDelete} autoFocus>
+          <Button onClick={() => setDeleteTarget(null)} autoFocus>বাতিল</Button>
+          <Button color="error" onClick={handleConfirmDelete}>
             মুছুন
           </Button>
         </DialogActions>

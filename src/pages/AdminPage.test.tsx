@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import AdminPage from './AdminPage';
 
@@ -36,4 +36,29 @@ it('reports a failed admin request, retries, and searches drafts on the server',
   await waitFor(() => expect(request).toHaveBeenCalledTimes(5));
   expect(request.mock.calls[4][0]).toContain('postType=travel');
   expect(request.mock.calls[4][0]).toContain('status=draft');
+});
+
+it('opens the editor from the row and reserves deletion for the delete button', async () => {
+  function CurrentUrl() {
+    const { pathname, search } = useLocation();
+    return <output>{pathname}{search}</output>;
+  }
+  const onDelete = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    items: [{ _id: 'post1', title: 'Selected post', status: 'draft', postType: 'travel' }], total: 1
+  })));
+  render(<MemoryRouter><CurrentUrl /><AdminPage userToken="test" onDelete={onDelete} onStatusChange={vi.fn()} /></MemoryRouter>);
+  const title = await screen.findByText('Selected post');
+  fireEvent.click(screen.getByLabelText('delete'));
+  expect(screen.getByRole('status', { hidden: true })).toHaveTextContent(/^\/$/);
+  expect(screen.getByRole('dialog')).toHaveTextContent('Selected post');
+  fireEvent.click(screen.getByText('বাতিল'));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  fireEvent.click(title);
+  expect(screen.getByRole('status', { hidden: true })).toHaveTextContent('/create?edit=post1');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.click(screen.getByLabelText('delete'));
+  expect(onDelete).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('মুছুন'));
+  expect(onDelete).toHaveBeenCalledExactlyOnceWith('post1');
 });

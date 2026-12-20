@@ -70,7 +70,7 @@ function SectionCheck({ id, text, token, onResult }: {
 
   return (
     <Box aria-live="polite">
-      <Button type="button" startIcon={<SpellcheckIcon />} disabled={!text.trim() || state === 'checking'} onClick={check}>
+      <Button type="button" startIcon={<SpellcheckIcon />} disabled={!text.trim() || text.length > AI_SECTION_LIMIT || state === 'checking'} onClick={check}>
         {state === 'checking' ? 'পরীক্ষা চলছে…' : 'বানান ও ব্যাকরণ পরীক্ষা'}
       </Button>
       {state === 'clean' && <Alert severity="success">কোনো সংশোধনের প্রয়োজন নেই।</Alert>}
@@ -107,7 +107,7 @@ interface SectionState {
 const TITLE_MAXLength = 100; // keep original constant naming style if needed
 const TITLE_MAX_LENGTH = 100;
 const SUMMARY_MAX_LENGTH = 500;
-const SECTION_MAX_LENGTH = 2000;
+const AI_SECTION_LIMIT = 2000;
 const IMAGE_MAX_SIZE_BYTES = 300 * 1024;
 const IMAGE_MAX_SIZE_LABEL = '300KB';
 
@@ -277,6 +277,9 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
     }
   }, [sectionsState]);
 
+  const longSections = sectionsState.flatMap((section, index) => section.body.length > AI_SECTION_LIMIT ? [index + 1] : []);
+  const summaryRequired = isEditMode || longSections.length > 0;
+  const missingSummary = summaryRequired && !summary.trim();
   const isSeriesValid = !seriesEnabled || (seriesMode === 'existing' ? Boolean(selectedSeriesId) : Boolean(newSeriesTitle.trim() && newSeriesDescription.trim()));
 
 
@@ -342,7 +345,7 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
       setSubmitError('Please correct the image errors before saving.');
       return;
     }
-    if (!title || (!heroFile && !heroImage) || !isSeriesValid) return;
+    if (missingSummary || !title || (!heroFile && !heroImage) || !isSeriesValid) return;
 
     const newPost: CreatePostInput = {
       title,
@@ -439,6 +442,13 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
     }
 
     return '';
+  };
+
+  const removeSectionImage = (id: string) => {
+    setSectionImageErrors(errors => ({ ...errors, [id]: '' }));
+    setSectionsState(current => current.map(sec => sec.id === id
+      ? { ...sec, image: '', imageFile: null, imagePreview: undefined, imageCaption: '' }
+      : sec));
   };
 
   const handleSectionFile = (file: File, id: string) => {
@@ -658,13 +668,17 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
                     <TextField label="Section header" value={sec.header} onChange={(e) => setSectionsState((s) => s.map((x) => (x.id === sec.id ? { ...x, header: e.target.value } : x)))} fullWidth sx={{ mt: 1 }} />
                     <SectionBodyInput
                       value={sec.body}
-                      maxLength={SECTION_MAX_LENGTH}
                       onChange={body => setSectionsState(current => current.map(x => x.id === sec.id ? {
                         ...x, body, grammarSuggestion: undefined,
                         grammarAccepted: false, grammarOriginalBody: undefined
                       } : x))}
                     />
 
+                    {sec.body.length > AI_SECTION_LIMIT && (
+                      <Alert severity="warning">
+                        এই অংশে বানান ও ব্যাকরণ পরীক্ষা বন্ধ আছে। পরীক্ষার জন্য লেখাটি ২০০০ অক্ষরের মধ্যে রাখুন অথবা একাধিক অংশে ভাগ করুন।
+                      </Alert>
+                    )}
                     <SectionCheck
                       id={sec.id}
                       text={sec.body}
@@ -720,6 +734,11 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
                         <label htmlFor={`sec-file-${sec.id}`}>
                           <Button component="span">Choose image</Button>
                         </label>
+                        {(sec.imagePreview || sec.imageFile || sectionImageErrors[sec.id]) && (
+                          <Button type="button" color="error" startIcon={<DeleteIcon />} onClick={() => removeSectionImage(sec.id)}>
+                            {sec.imagePreview || sec.imageFile ? 'Remove image' : 'Clear error'}
+                          </Button>
+                        )}
                         <Typography variant="caption" sx={{ display: 'block', mt: 1, color: sectionImageErrors[sec.id] ? 'error.main' : 'var(--batayan-muted)' }}>
                           {sectionImageErrors[sec.id] || `Maximum image size: ${IMAGE_MAX_SIZE_LABEL}`}
                         </Typography>
@@ -747,7 +766,13 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
 
           
           <Box>
+            {longSections.length > 0 && (
+              <Alert severity="warning" sx={{ mb: 2 }}>
+                ২০০০ অক্ষর ছাড়িয়েছে যে অংশগুলো: {longSections.join(', ')}। স্বয়ংক্রিয় সারাংশ তৈরি বন্ধ আছে। নিজে সারাংশ লিখুন অথবা এই সুবিধা পেতে প্রতিটি অংশ ২০০০ অক্ষরের মধ্যে রাখুন।
+              </Alert>
+            )}
             <TextField
+              required={summaryRequired}
               label="সারাংশ"
               value={summary}
               onChange={(event) => setSummary(event.target.value)}
@@ -758,7 +783,7 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
               rows={5}
               fullWidth
             />
-            {summarySuggestion && (
+            {!longSections.length && summarySuggestion && (
               <Box sx={{ mt: 1.5, p: 2, borderRadius: 2, border: '1px solid rgba(0,0,0,0.12)', bgcolor: 'rgba(25, 118, 210, 0.06)' }}>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 1 }}>
                   <AutoAwesomeIcon color="primary" fontSize="small" />
@@ -784,16 +809,9 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
 
         </Box>
 
-        {isEditMode && (
-          <Button variant="contained" onClick={submit} disabled={!title || !summary|| (!heroFile && !heroImage) || isSubmitting || !isSeriesValid}>
-             পরিবর্তন সংরক্ষণ করুন
-          </Button>
-        )}
-        {!isEditMode && (
-          <Button variant="contained" onClick={submit} disabled={!title || (!heroFile && !heroImage) || isSubmitting || !isSeriesValid}>
-             পোস্ট তৈরি করুন
-          </Button>
-        )}
+        <Button variant="contained" onClick={submit} disabled={!title || missingSummary || (!heroFile && !heroImage) || isSubmitting || !isSeriesValid}>
+          {isEditMode ? 'পরিবর্তন সংরক্ষণ করুন' : 'পোস্ট তৈরি করুন'}
+        </Button>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 1.5, alignItems: 'center' }}>
           {summaryPending && (
             <Typography variant="body2" sx={{ color: 'info.main', display: 'flex', alignItems: 'center', gap: 1 }}>

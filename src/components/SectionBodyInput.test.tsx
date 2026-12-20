@@ -17,7 +17,7 @@ it('offers selectable Bengali suggestions and leaves English mode untranslated',
 
   function Harness() {
     const [value, setValue] = useState('');
-    return <SectionBodyInput value={value} onChange={setValue} maxLength={2000} />;
+    return <SectionBodyInput value={value} onChange={setValue} />;
   }
 
   render(<Harness />);
@@ -57,7 +57,7 @@ it('offers selectable Bengali suggestions and leaves English mode untranslated',
 it('shows a clear error when the transliteration service fails', async () => {
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Network unavailable')));
 
-  render(<SectionBodyInput value="" onChange={vi.fn()} maxLength={2000} />);
+  render(<SectionBodyInput value="" onChange={vi.fn()} />);
   fireEvent.change(screen.getByLabelText('Body'), { target: { value: 'ami' } });
 
   expect(await screen.findByText('বাংলা সাজেশন আনা যায়নি। নেটওয়ার্ক পরীক্ষা করে আবার লিখুন।')).toBeTruthy();

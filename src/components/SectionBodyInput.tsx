@@ -17,7 +17,6 @@ interface TextSuggestion {
 interface SectionBodyInputProps {
   value: string;
   onChange: (value: string) => void;
-  maxLength: number;
 }
 
 const buildTransliterationUrl = (word: string) => {
@@ -49,7 +48,7 @@ const getWordAtCursor = (text: string, cursor: number): WordRange | null => {
   };
 };
 
-export default function SectionBodyInput({ value, onChange, maxLength }: SectionBodyInputProps) {
+export default function SectionBodyInput({ value, onChange }: SectionBodyInputProps) {
   const [language, setLanguage] = useState<InputLanguage>('bn');
   const [wordRange, setWordRange] = useState<WordRange | null>(null);
   const [suggestions, setSuggestions] = useState<TextSuggestion[]>([]);
@@ -127,11 +126,6 @@ export default function SectionBodyInput({ value, onChange, maxLength }: Section
     if (!wordRange) return;
     const replacement = `${suggestion}${addSpace ? ' ' : ''}`;
     const nextValue = `${value.slice(0, wordRange.start)}${replacement}${value.slice(wordRange.end)}`;
-    if (nextValue.length > maxLength) {
-      setError(`লেখা ${maxLength} অক্ষরের বেশি হতে পারবে না।`);
-      return;
-    }
-
     onChange(nextValue);
     setPendingCaret(wordRange.start + replacement.length);
     setWordRange(null);
@@ -195,7 +189,6 @@ export default function SectionBodyInput({ value, onChange, maxLength }: Section
         rows={10}
         fullWidth
         inputRef={inputRef}
-        inputProps={{ maxLength }}
         helperText={
           <Box component="span" sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}>
             <span>
@@ -203,7 +196,7 @@ export default function SectionBodyInput({ value, onChange, maxLength }: Section
                 ? 'ইংরেজি অক্ষরে লিখুন; শব্দের সাজেশন Google Input Tools-এ পাঠানো হয়।'
                 : 'English input'}
             </span>
-            <span>{value.length}/{maxLength}</span>
+            <span>{value.length} অক্ষর</span>
           </Box>
         }
       />
