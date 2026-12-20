@@ -364,7 +364,7 @@ const fileToBase64 = (file: File) =>
 
 async function uploadPostImage(path: string, file: File, token: string) {
   // The bucket permits browser PUTs from the production site only.
-  const direct = window.location.origin === 'https://d2ou81s2ipgc0n.cloudfront.net';
+  const direct = ['https://d2ou81s2ipgc0n.cloudfront.net', 'https://batayan.click'].includes(window.location.origin);
   const metadata = { fileName: file.name, contentType: file.type };
   const result = await requestJson<{ uploadUrl?: string; post?: ApiPost }>(path, {
     method: 'PUT',

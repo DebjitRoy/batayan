@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// @vitest-environment-options {"url":"https://d2ou81s2ipgc0n.cloudfront.net/"}
+// @vitest-environment-options {"url":"https://batayan.click/"}
 import { afterEach, expect, it, vi } from 'vitest';
 import { createPost, updatePost } from './postsApi';
 

@@ -162,6 +162,7 @@ const buildSectionsState = (post?: Post): SectionState[] => {
 export default function CreatePostPage({ onCreate, editingPost, generatedSummary, summaryPending, summaryError, userToken, clearSummary }: CreatePostPageProps) {
   const isEditMode = Boolean(editingPost);
   const [title, setTitle] = useState(editingPost?.title ?? '');
+  const [additionalInfo, setAdditionalInfo] = useState(editingPost?.photographer ?? '');
   const [summary, setSummary] = useState(editingPost?.summary ?? '');
   const [summarySuggestion, setSummarySuggestion] = useState<string | null>(generatedSummary ?? null);
   const [summaryAccepted, setSummaryAccepted] = useState(false);
@@ -208,6 +209,7 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
     }
 
     setTitle(editingPost.title);
+    setAdditionalInfo(editingPost.photographer ?? '');
     setSummary(editingPost.summary);
     setHeroImage(editingPost.heroImage);
     setHeroFile(null);
@@ -358,7 +360,7 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
             .filter(Boolean)
         ])
       ),
-      additionalInfo: '',
+      additionalInfo,
       content: sectionsState.map((s) => {
         let video = s.videoLink ?? '';
         if (video.includes('watch?v=')) video = video.replace('watch?v=', 'embed/');
@@ -491,6 +493,15 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
           inputProps={{ maxLength: TITLE_MAX_LENGTH }}
           helperText={`${title.length}/${TITLE_MAX_LENGTH}`}
           FormHelperTextProps={{ sx: { textAlign: 'right' } }}
+          fullWidth
+        />
+
+        <TextField
+          label="অতিরিক্ত তথ্য (ঐচ্ছিক)"
+          name="additionalInfo"
+          placeholder="লেখা ও ছবি – যূথিকা রায়"
+          value={additionalInfo}
+          onChange={(event) => setAdditionalInfo(event.target.value)}
           fullWidth
         />
 
