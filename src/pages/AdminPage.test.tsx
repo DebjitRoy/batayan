@@ -14,7 +14,7 @@ it('reports a failed admin request, retries, and searches drafts on the server',
     }))
     .mockResolvedValue(Response.json({ items: [], total: 0 }));
   vi.stubGlobal('fetch', request);
-  render(<MemoryRouter><AdminPage userToken="test" onDelete={vi.fn()} onStatusChange={vi.fn()} /></MemoryRouter>);
+  render(<MemoryRouter><AdminPage onShare={vi.fn()} userToken="test" onDelete={vi.fn()} onStatusChange={vi.fn()} /></MemoryRouter>);
   fireEvent.click(await screen.findByText('আবার চেষ্টা করুন'));
   await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'test' } });
@@ -47,7 +47,7 @@ it('opens the editor from the row and reserves deletion for the delete button', 
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({
     items: [{ _id: 'post1', title: 'Selected post', status: 'draft', postType: 'travel' }], total: 1
   })));
-  render(<MemoryRouter><CurrentUrl /><AdminPage userToken="test" onDelete={onDelete} onStatusChange={vi.fn()} /></MemoryRouter>);
+  render(<MemoryRouter><CurrentUrl /><AdminPage onShare={vi.fn()} userToken="test" onDelete={onDelete} onStatusChange={vi.fn()} /></MemoryRouter>);
   const title = await screen.findByText('Selected post');
   fireEvent.click(screen.getByLabelText('delete'));
   expect(screen.getByRole('status', { hidden: true })).toHaveTextContent(/^\/$/);

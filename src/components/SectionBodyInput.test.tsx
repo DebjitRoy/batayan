@@ -39,12 +39,12 @@ it('offers selectable Bengali suggestions and leaves English mode untranslated',
 
   fireEvent.click(screen.getByRole('button', { name: 'Bengali input' }));
   fireEvent.change(body, { target: { value: 'ami' } });
-  await screen.findByRole('option', { name: 'Keep English: ami' });
-  fireEvent.click(screen.getByRole('option', { name: 'Keep English: ami' }));
+  await screen.findByRole('option', { name: 'ইংরেজিতে রাখুন · ami' });
+  fireEvent.click(screen.getByRole('option', { name: 'ইংরেজিতে রাখুন · ami' }));
   expect(body).toHaveValue('ami');
 
   fireEvent.change(body, { target: { value: 'ami ami' } });
-  await screen.findByRole('option', { name: 'Keep English: ami' });
+  await screen.findByRole('option', { name: 'ইংরেজিতে রাখুন · ami' });
   fireEvent.keyDown(body, { key: 'Enter', altKey: true });
   expect(body).toHaveValue('ami ami ');
 

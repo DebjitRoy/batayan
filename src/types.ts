@@ -9,6 +9,7 @@ export interface ContentSection {
 
 export interface CommentItem {
   id: string;
+  createdAt?: string;
   author: string;
   date: string;
   text: string;

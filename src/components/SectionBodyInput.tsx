@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { Alert, Box, Button, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 
-type InputLanguage = 'bn' | 'en';
+export type InputLanguage = 'bn' | 'en';
 
 interface WordRange {
   start: number;
@@ -15,6 +15,13 @@ interface TextSuggestion {
 }
 
 interface SectionBodyInputProps {
+  language?: InputLanguage;
+  label?: string;
+  name?: string;
+  required?: boolean;
+  maxLength?: number;
+  rows?: number;
+  inputRef?: RefObject<HTMLTextAreaElement>;
   value: string;
   onChange: (value: string) => void;
 }
@@ -36,6 +43,7 @@ const getWordAtCursor = (text: string, cursor: number): WordRange | null => {
   const beforeCursor = text.slice(0, cursor);
   const match = beforeCursor.match(/[A-Za-z]+$/);
   if (!match) return null;
+  if (/(?:https?:\/\/\S*|\{\w*)$/i.test(beforeCursor)) return null;
 
   const afterCursor = text.slice(cursor).match(/^[A-Za-z]*/)?.[0] ?? '';
   const word = `${match[0]}${afterCursor}`;
@@ -48,18 +56,45 @@ const getWordAtCursor = (text: string, cursor: number): WordRange | null => {
   };
 };
 
-export default function SectionBodyInput({ value, onChange }: SectionBodyInputProps) {
-  const [language, setLanguage] = useState<InputLanguage>('bn');
+export function LanguageControls({ label, language, onChange }: {
+  label: string;
+  language: InputLanguage;
+  onChange: (language: InputLanguage) => void;
+}) {
+  return <Stack spacing={1}>
+    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <Typography variant="caption">লেখার ভাষা</Typography>
+      <ToggleButtonGroup size="small" exclusive value={language} aria-label={label + ' input language'}
+        onChange={(_, next: InputLanguage | null) => { if (next) onChange(next); }}>
+        <ToggleButton value="bn" aria-label="Bengali input">বাংলা</ToggleButton>
+        <ToggleButton value="en" aria-label="English input">English</ToggleButton>
+      </ToggleButtonGroup>
+    </Box>
+    {language === 'bn' && <Typography variant="body2" color="text.secondary">
+      ইংরেজি অক্ষরে টাইপ করলে বাংলা শব্দের প্রস্তাব পাবেন। যেমন, ami লিখে ‘আমি’ বেছে নিন বা স্পেস চাপুন।
+      শুধু একটি শব্দ ইংরেজিতে রাখতে ‘ইংরেজিতে রাখুন’ চাপুন।
+    </Typography>}
+  </Stack>;
+}
+
+export default function SectionBodyInput({
+  language: sharedLanguage,
+  value, onChange, label = 'Body', rows = 10, inputRef: externalRef, name, required, maxLength
+}: SectionBodyInputProps) {
+  const [localLanguage, setLanguage] = useState<InputLanguage>('bn');
+  const language = sharedLanguage ?? localLanguage;
   const [wordRange, setWordRange] = useState<WordRange | null>(null);
   const [suggestions, setSuggestions] = useState<TextSuggestion[]>([]);
   const [selectedSuggestion, setSelectedSuggestion] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [pendingCaret, setPendingCaret] = useState<number | null>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const localRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
+  const inputRef = externalRef ?? localRef;
 
   useEffect(() => {
     if (language !== 'bn' || !wordRange) {
+      setWordRange(null);
       setSuggestions([]);
       setLoading(false);
       setError('');
@@ -115,17 +150,25 @@ export default function SectionBodyInput({ value, onChange }: SectionBodyInputPr
     };
   }, [language, wordRange]);
 
+  useEffect(() => {
+    if (!value) setWordRange(null);
+  }, [value]);
+
   useLayoutEffect(() => {
     if (pendingCaret === null) return;
     inputRef.current?.focus();
     inputRef.current?.setSelectionRange(pendingCaret, pendingCaret);
     setPendingCaret(null);
-  }, [pendingCaret, value]);
+  }, [pendingCaret, value, inputRef]);
 
   const acceptSuggestion = (suggestion: string, addSpace = false) => {
     if (!wordRange) return;
     const replacement = `${suggestion}${addSpace ? ' ' : ''}`;
     const nextValue = `${value.slice(0, wordRange.start)}${replacement}${value.slice(wordRange.end)}`;
+    if (maxLength && nextValue.length > maxLength) {
+      setError(`সর্বোচ্চ ${maxLength} অক্ষর লিখতে পারবেন।`);
+      return;
+    }
     onChange(nextValue);
     setPendingCaret(wordRange.start + replacement.length);
     setWordRange(null);
@@ -150,33 +193,20 @@ export default function SectionBodyInput({ value, onChange }: SectionBodyInputPr
       event.preventDefault();
       acceptSuggestion(suggestions[selectedSuggestion].text, event.key === ' ');
     } else if (event.key === 'Escape') {
+      event.stopPropagation();
       setSuggestions([]);
     }
   };
 
   return (
     <Stack spacing={1}>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Typography variant="caption">লেখার ভাষা</Typography>
-        <ToggleButtonGroup
-          size="small"
-          exclusive
-          value={language}
-          onChange={(_, nextLanguage: InputLanguage | null) => {
-            if (nextLanguage) {
-              setLanguage(nextLanguage);
-              setWordRange(null);
-            }
-          }}
-          aria-label="Body input language"
-        >
-          <ToggleButton value="bn" aria-label="Bengali input">বাংলা</ToggleButton>
-          <ToggleButton value="en" aria-label="English input">English</ToggleButton>
-        </ToggleButtonGroup>
-      </Box>
+      {!sharedLanguage && <LanguageControls label={label} language={language} onChange={setLanguage} />}
 
       <TextField
-        label="Body"
+        label={label}
+        name={name}
+        required={required}
+        inputProps={{ maxLength }}
         value={value}
         onChange={event => {
           onChange(event.target.value);
@@ -185,27 +215,18 @@ export default function SectionBodyInput({ value, onChange }: SectionBodyInputPr
             : null);
         }}
         onKeyDown={handleKeyDown}
-        multiline
-        rows={10}
+        multiline={rows > 1}
+        rows={rows > 1 ? rows : undefined}
         fullWidth
         inputRef={inputRef}
-        helperText={
-          <Box component="span" sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}>
-            <span>
-              {language === 'bn'
-                ? 'ইংরেজি অক্ষরে লিখুন; শব্দের সাজেশন Google Input Tools-এ পাঠানো হয়।'
-                : 'English input'}
-            </span>
-            <span>{value.length} অক্ষর</span>
-          </Box>
-        }
+        helperText={maxLength ? `${value.length}/${maxLength} অক্ষর` : `${value.length} অক্ষর`}
       />
 
       {loading && <Typography variant="caption" aria-live="polite">বাংলা সাজেশন খোঁজা হচ্ছে…</Typography>}
       {error && <Alert severity="error">{error}</Alert>}
       {suggestions.length > 0 && (
         <Box role="listbox" aria-label="লেখার সাজেশন" sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-          <Typography variant="caption" sx={{ width: '100%' }}>Alt+Enter keeps the word in English</Typography>
+          <Typography variant="caption" sx={{ width: '100%', display: { xs: 'none', md: 'block' } }}>একটি শব্দ ইংরেজিতে রাখতে Alt+Enter চাপুন।</Typography>
           {suggestions.map((suggestion, index) => (
             <Button
               key={`${suggestion.text}-${index}`}
@@ -213,10 +234,11 @@ export default function SectionBodyInput({ value, onChange }: SectionBodyInputPr
               role="option"
               aria-selected={selectedSuggestion === index}
               onMouseDown={event => event.preventDefault()}
+              sx={{ minHeight: 44, textTransform: 'none', overflowWrap: 'anywhere', order: suggestion.keepEnglish ? -1 : 0 }}
               onClick={() => acceptSuggestion(suggestion.text)}
               variant={selectedSuggestion === index ? 'contained' : 'outlined'}
             >
-              {suggestion.keepEnglish ? `Keep English: ${suggestion.text}` : suggestion.text}
+              {suggestion.keepEnglish ? `ইংরেজিতে রাখুন · ${suggestion.text}` : suggestion.text}
             </Button>
           ))}
         </Box>

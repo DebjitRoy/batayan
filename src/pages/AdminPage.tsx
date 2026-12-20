@@ -2,12 +2,15 @@ import { useEffect, useState } from 'react';
 import { Alert, Skeleton, Box, Typography, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Paper, Button, IconButton, Tooltip, TextField, TableSortLabel, TablePagination, Select, MenuItem, Dialog, DialogTitle, DialogContent, DialogActions, Card, CardContent, CircularProgress, Stack } from '@mui/material';
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
+import SectionBodyInput from '../components/SectionBodyInput';
 import CommentIcon from '@mui/icons-material/Comment';
+import WhatsAppIcon from '@mui/icons-material/WhatsApp';
 import { CommentItem, Post } from '../types';
 import { Link, useNavigate } from 'react-router-dom';
 import { fetchAdminPage, fetchComments, replyToComment } from '../services/postsApi';
 
 interface AdminPageProps {
+  onShare: (post: Post) => void;
 
   onDelete: (id: string) => Promise<void> | void;
   onStatusChange: (id: string, status: string) => Promise<void> | void;
@@ -23,7 +26,7 @@ const postTypeOptions = [
   { value: 'gallery', label: 'Photo Gallery' }
 ];
 
-export default function AdminPage({ onDelete, onStatusChange, userToken }: AdminPageProps) {
+export default function AdminPage({ onShare, onDelete, onStatusChange, userToken }: AdminPageProps) {
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [postTypeFilter, setPostTypeFilter] = useState('all');
@@ -150,6 +153,7 @@ export default function AdminPage({ onDelete, onStatusChange, userToken }: Admin
         <Button component={Link} to="/create" variant="contained" sx={{ width: 'fit-content' }}>
           নতুন পোস্ট তৈরি করুন
         </Button>
+        <Button component={Link} to="/admin/contacts" variant="outlined">আমার পরিচিতি</Button>
         <TextField size="small" placeholder="টাইটেল/ট্যাগ/বিবরণ খুঁজুন" value={query} onChange={(e) => { setQuery(e.target.value); setPage(0); }} sx={{ minWidth: 220 }} />
         <TextField
           select
@@ -250,6 +254,11 @@ export default function AdminPage({ onDelete, onStatusChange, userToken }: Admin
                       <CommentIcon />
                     </IconButton>
                   </Tooltip>
+                  {post.status === 'published' && <Tooltip title="WhatsApp-এ শেয়ার করুন">
+                    <IconButton size="small" color="success" aria-label="Share on WhatsApp" onClick={() => onShare(post)}>
+                      <WhatsAppIcon />
+                    </IconButton>
+                  </Tooltip>}
                   <Tooltip title="মুছে ফেলুন">
                     <IconButton size="small" color="error" aria-label="delete" onClick={() => setDeleteTarget(post)}>
                       <DeleteIcon />
@@ -324,15 +333,7 @@ export default function AdminPage({ onDelete, onStatusChange, userToken }: Admin
                       <Box>
                         {replyingTo === comment.id ? (
                           <Box sx={{ mt: 1.5 }}>
-                            <TextField
-                              label="উত্তর লিখুন"
-                              value={replyText}
-                              multiline
-                              rows={2}
-                              fullWidth
-                              size="small"
-                              onChange={(e) => setReplyText(e.target.value)}
-                            />
+                            <SectionBodyInput label="উত্তর লিখুন" value={replyText} rows={2} maxLength={500} onChange={setReplyText} />
                             <Box sx={{ display: 'flex', gap: 1, mt: 1 }}>
                               <Button
                                 size="small"

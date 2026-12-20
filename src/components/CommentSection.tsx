@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { keyframes } from '@emotion/react';
-import { Box, Button, TextField, Typography, Stack, Card, CardContent, CircularProgress } from '@mui/material';
+import { Box, Button, Typography, Stack, Card, CardContent, CircularProgress } from '@mui/material';
+import SectionBodyInput, { LanguageControls, type InputLanguage } from './SectionBodyInput';
 import { CommentItem } from '../types';
 import { createComment, replyToComment } from '../services/postsApi';
 
@@ -26,6 +27,7 @@ const pulseCommentForm = keyframes`
 
 export default function CommentSection({ comments, postId, showHint = false, userToken, onCommentUpdate }: CommentSectionProps) {
   const [localComments, setLocalComments] = useState<CommentItem[]>(comments);
+  const [language, setLanguage] = useState<InputLanguage>('bn');
   const [name, setName] = useState('');
   const [message, setMessage] = useState('');
   const [messageTitle, setMessageTitle] = useState('');
@@ -50,17 +52,19 @@ export default function CommentSection({ comments, postId, showHint = false, use
   }, [showHint]);
 
   const sortedComments = useMemo(
-    () => [...localComments].sort((a, b) => a.date.localeCompare(b.date)).reverse(),
+    () => [...localComments].sort((a, b) => (b.createdAt ?? b.date).localeCompare(a.createdAt ?? a.date)),
     [localComments]
   );
 
   const addComment = async () => {
     if (!name.trim() || !message.trim() || !messageTitle.trim()) return;
 
+    const createdAt = new Date().toISOString();
     const fallbackComment = {
       id: `c-${Date.now()}`,
       author: name.trim(),
-      date: new Date().toISOString().slice(0, 10),
+      createdAt,
+      date: createdAt.slice(0, 10),
       text: message.trim(),
       title: messageTitle.trim(),
       likes: 0
@@ -128,29 +132,11 @@ export default function CommentSection({ comments, postId, showHint = false, use
           animation: showCommentHint ? `${pulseCommentForm} 1.8s ease-in-out infinite` : 'none'
         }}
       >
-        <TextField
-          label="আপনার নাম"
-          value={name}
-          size="small"
-          onChange={(event) => setName(event.target.value)}
-          sx={{color: 'var(--batayan-text)'}}
-        />
-        <TextField
-          label="শিরোনাম"
-          value={messageTitle}
-          size="small"
-          onChange={(event) => setMessageTitle(event.target.value)}
-          sx={{color: 'var(--batayan-text)'}}
-        />
-        <TextField
-          label="আপনার মতামত"
-          value={message}
-          multiline
-          rows={3}
-          onChange={(event) => setMessage(event.target.value)}
-          sx={{color: 'var(--batayan-text)'}}
-        />
-        <Button variant="contained" onClick={addComment} disabled={!name || !message} sx={{color: 'var(--batayan-text)'}}>
+        <LanguageControls label="মন্তব্য" language={language} onChange={setLanguage} />
+        <SectionBodyInput language={language} label="আপনার নাম" rows={1} maxLength={100} value={name} onChange={setName} />
+        <SectionBodyInput language={language} label="শিরোনাম" rows={1} maxLength={100} value={messageTitle} onChange={setMessageTitle} />
+        <SectionBodyInput language={language} label="আপনার মতামত" rows={3} maxLength={500} value={message} onChange={setMessage} />
+        <Button variant="contained" onClick={addComment} disabled={!name.trim() || !messageTitle.trim() || !message.trim()} sx={{color: 'var(--batayan-text)'}}>
           মতামত জানান
         </Button>
       </Stack>
@@ -180,15 +166,7 @@ export default function CommentSection({ comments, postId, showHint = false, use
                 <>
                   {replyingTo === comment.id ? (
                     <Box sx={{ mt: 2, p: 2, bgcolor: '#f5f5f5', borderRadius: 1 }}>
-                      <TextField
-                        label="উত্তর লিখুন"
-                        value={replyText}
-                        multiline
-                        rows={2}
-                        fullWidth
-                        size="small"
-                        onChange={(event) => setReplyText(event.target.value)}
-                      />
+                      <SectionBodyInput label="উত্তর লিখুন" value={replyText} rows={2} maxLength={500} onChange={setReplyText} />
                       <Box sx={{ display: 'flex', gap: 1, mt: 1 }}>
                         <Button
                           size="small"

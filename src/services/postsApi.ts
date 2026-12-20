@@ -296,6 +296,7 @@ const mapPost = (post: ApiPost): Post => {
 
 const mapComment = (comment: ApiComment): CommentItem => ({
   id: comment._id,
+  createdAt: comment.createdAt,
   author: comment.username || comment.title || 'পাঠক',
   date: normalizeDate(comment.createdAt),
   text: comment.description ?? '',

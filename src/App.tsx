@@ -11,6 +11,8 @@ import SearchIndex from './pages/SearchIndex';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import AdminPage from './pages/AdminPage';
+import ContactsPage from './pages/ContactsPage';
+import ShareDialog from './components/ShareDialog';
 import { PostDetailSkeleton } from './components/SkeletonLoaders';
 import CreatePostPage from './pages/CreatePostPage';
 import { posts as initialPosts } from './data/posts';
@@ -20,6 +22,7 @@ import { extractWorkerText } from './utils/workerResults';
 
 function App() {
   const [posts, setPosts] = useState<Post[]>(initialPosts);
+  const [sharePost, setSharePost] = useState<Post | null>(null);
   const [isLoadingPosts, setIsLoadingPosts] = useState(true);
 
   const [activeSummaryJobId, setActiveSummaryJobId] = useState<string | null>(null);
@@ -107,6 +110,9 @@ function App() {
         response = await createPost(newPost, user.token);
       }
       
+      if (response.post.status === 'published' && editingPost?.status !== 'published') {
+        setSharePost(response.post);
+      }
       if (newPost.gist?.trim()) {
         setActiveSummaryJobId(null);
 
@@ -174,6 +180,7 @@ function App() {
     if (!user) return;
 
     const updatedPost = await updatePostStatus(postId, status, user.token);
+    if (updatedPost.status === 'published') setSharePost(updatedPost);
     setPosts((current) => {
       const existing = current.find((post) => post.id === updatedPost.id);
       if (!existing) {
@@ -224,7 +231,7 @@ function App() {
       <CssBaseline />
       <Layout
         user={user}
-        onLogout={() => setUser(null)}
+        onLogout={() => { setUser(null); setSharePost(null); }}
         fontSize={fontSize}
         onFontSizeChange={setFontSize}
         colorMode={colorMode}
@@ -260,7 +267,7 @@ function App() {
               <Route path="/register" element={<RegisterPage onRegister={handleRegister} />} />
               <Route
                 path="/admin"
-                element={user ? <AdminPage onDelete={handleDelete} onStatusChange={handleUpdateStatus} userToken={user.token} /> : <Navigate to="/login" replace />}
+                element={user ? <AdminPage onShare={setSharePost} onDelete={handleDelete} onStatusChange={handleUpdateStatus} userToken={user.token} /> : <Navigate to="/login" replace />}
               />
               <Route
                 path="/create"
@@ -276,11 +283,16 @@ function App() {
                   userToken={user.token}
                   clearSummary={() => { setGeneratedSummary(null); setSummaryError(null); }} /> : <Navigate to="/login" replace />}
               />
+              <Route path="/admin/contacts" element={user ? <ContactsPage token={user.token} /> : <Navigate to="/login" replace />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </motion.div>
         </AnimatePresence>
       </Layout>
+      {user && sharePost && <ShareDialog key={sharePost.id} token={user.token} authorName={user.name}
+        post={sharePost.id === editingPostId && !sharePost.summary && generatedSummary
+          ? { ...sharePost, summary: generatedSummary } : sharePost}
+        close={() => setSharePost(null)} />}
     </Box>
   );
 }
