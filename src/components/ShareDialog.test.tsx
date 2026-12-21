@@ -200,3 +200,10 @@ it('accepts Bengali contact names on add and edit without submitting on suggesti
   await screen.findByText('রিমা রায়');
   expect(writes).toEqual(['রিমা', 'রিমা রায়']);
 });
+
+it('redirects direct registration attempts to login with no signup link', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ items: [], total: 0 })));
+  render(<MemoryRouter initialEntries={['/register']}><App /></MemoryRouter>);
+  expect(await screen.findByLabelText('আপনার ইমেইল', {}, { timeout: 3000 })).toBeTruthy();
+  expect(screen.queryByRole('link', { name: /সাইন আপ/ })).toBeNull();
+});

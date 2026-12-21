@@ -62,3 +62,35 @@ it('opens the editor from the row and reserves deletion for the delete button', 
   fireEvent.click(screen.getByText('মুছুন'));
   expect(onDelete).toHaveBeenCalledExactlyOnceWith('post1');
 });
+
+it('copies only the published URL and offers manual copy when clipboard access fails', async () => {
+  const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('denied'));
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ items: ['draft', 'archived', 'published'].map(status =>
+    ({ _id: status, title: status, status, postType: 'travel' })), total: 3 })));
+  render(<MemoryRouter><AdminPage onShare={vi.fn()} userToken="test" onDelete={vi.fn()} onStatusChange={vi.fn()} /></MemoryRouter>);
+  const copy = await screen.findByLabelText('Copy post link');
+  fireEvent.click(copy);
+  expect(await screen.findByText('পোস্টের লিংক কপি হয়েছে।')).toBeTruthy();
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(location.origin + '/post/published');
+  fireEvent.click(copy);
+  expect(await screen.findByDisplayValue(location.origin + '/post/published')).toBeTruthy();
+});
+
+it('loads the full draft through the authenticated preview without publishing', async () => {
+  const draft = { _id: 'abc', title: 'Draft', status: 'draft', postType: 'travel' };
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: [draft, { ...draft, _id: 'def', status: 'published' }], total: 2 }))
+    .mockResolvedValueOnce(Response.json({ ...draft, content: [{ content: 'Draft body' }] }));
+  vi.stubGlobal('fetch', request);
+  const change = vi.fn();
+  render(<MemoryRouter><AdminPage onShare={vi.fn()} userToken="test" onDelete={vi.fn()} onStatusChange={change} /></MemoryRouter>);
+  fireEvent.click(await screen.findByLabelText('Preview draft'));
+  expect(await screen.findByText('Draft body')).toBeTruthy();
+  expect(request).toHaveBeenCalledTimes(2);
+  const [url, options] = request.mock.calls[1];
+  expect(url).toContain('/posts/abc?admin=true');
+  expect(options.headers.Authorization).toBe('Bearer test');
+  expect(options.cache).toBe('no-store');
+  expect(change).not.toHaveBeenCalled();
+});

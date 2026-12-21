@@ -1,6 +1,10 @@
+import { ApiError } from '../services/postErrors';
+import DraftPreview from '../components/DraftPreview';
+import VisibilityOutlined from '@mui/icons-material/VisibilityOutlined';
 import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
+  LinearProgress,
   Box,
   Button,
   TextField,
@@ -22,11 +26,21 @@ import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import DeleteIcon from '@mui/icons-material/Delete';
 import AddIcon from '@mui/icons-material/Add';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import { CreatePostInput, SeriesItem, checkGrammerForSections, getWorkerData, fetchSeriesList, normalizePostType } from '../services/postsApi';
+import { postSaveMessage } from '../services/postErrors';
+import { mapPost, postByteSize, POST_BYTE_LIMIT, CreatePostInput, SeriesItem, checkGrammerForSections, createSummary, getWorkerData, fetchSeriesList, normalizePostType } from '../services/postsApi';
 import SpellcheckIcon from '@mui/icons-material/Spellcheck';
-import { extractGrammarSuggestions } from '../utils/workerResults';
+import { extractGrammarSuggestions, extractWorkerText } from '../utils/workerResults';
 import { Post } from '../types';
 import SectionBodyInput from '../components/SectionBodyInput';
+
+async function waitForWorker(jobId: string, token: string, isCurrent: () => boolean) {
+  for (let attempt = 0; attempt < 60 && isCurrent(); attempt++) {
+    const job = await getWorkerData(jobId, token);
+    if (!isCurrent() || job.status === 'failed') return;
+    if (job.status === 'completed') return job;
+    await new Promise(resolve => window.setTimeout(resolve, 2000));
+  }
+}
 
 function SectionCheck({ id, text, token, onResult }: {
   id: string;
@@ -47,20 +61,15 @@ function SectionCheck({ id, text, token, onResult }: {
     onResult();
     try {
       const jobId = await checkGrammerForSections([{ id, text }], token);
-      for (let attempt = 0; attempt < 60; attempt++) {
-        if (current !== request.current) return;
-        const job = await getWorkerData(jobId, token);
-        if (current !== request.current) return;
-        if (job.status === 'failed') break;
-        if (job.status === 'completed') {
-          const suggestions = extractGrammarSuggestions(job);
-          const match = suggestions.find(item => item.sectionId === id);
-          if (suggestions.length && !match?.suggestion.trim()) break;
+      const job = await waitForWorker(jobId, token, () => current === request.current);
+      if (job) {
+        const suggestions = extractGrammarSuggestions(job);
+        const match = suggestions.find(item => item.sectionId === id);
+        if (!suggestions.length || match?.suggestion.trim()) {
           onResult(match);
           setState(match ? 'idle' : 'clean');
           return;
         }
-        await new Promise(resolve => window.setTimeout(resolve, 2000));
       }
     } catch {
       // Allow another check without losing the author's text.
@@ -104,7 +113,6 @@ interface SectionState {
   grammarAccepted?: boolean;
 }
 
-const TITLE_MAXLength = 100; // keep original constant naming style if needed
 const TITLE_MAX_LENGTH = 100;
 const SUMMARY_MAX_LENGTH = 500;
 const AI_SECTION_LIMIT = 2000;
@@ -165,8 +173,12 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
   const [additionalInfo, setAdditionalInfo] = useState(editingPost?.photographer ?? '');
   const [summary, setSummary] = useState(editingPost?.summary ?? '');
   const [summarySuggestion, setSummarySuggestion] = useState<string | null>(generatedSummary ?? null);
+  const summaryRequest = useRef(0);
+  const [generating, setGenerating] = useState(false);
+  const [generationError, setGenerationError] = useState<'size' | 'failed' | null>(null);
   const [summaryAccepted, setSummaryAccepted] = useState(false);
   const [summaryOriginalBody, setSummaryOriginalBody] = useState(editingPost?.summary ?? '');
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [heroImage, setHeroImage] = useState(editingPost?.heroImage ?? '');
   const [heroFile, setHeroFile] = useState<File | null>(null);
   const [heroImageError, setHeroImageError] = useState('');
@@ -230,10 +242,10 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
   }, [editingPost]);
 
   useEffect(() => {
-    fetchSeriesList()
+    fetchSeriesList(userToken)
       .then((items) => setSeriesOptions(items))
       .catch(() => setSeriesOptions([]));
-  }, []);
+  }, [userToken]);
 
   useEffect(() => {
     if (!editingPost?.series || seriesMode !== 'existing' || selectedSeriesId) {
@@ -283,6 +295,43 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
   const isSeriesValid = !seriesEnabled || (seriesMode === 'existing' ? Boolean(selectedSeriesId) : Boolean(newSeriesTitle.trim() && newSeriesDescription.trim()));
 
 
+  const summaryContent = sectionsState
+    .map(section => [section.header, section.body].filter(part => part.trim()).join('\n'))
+    .filter(Boolean).join('\n\n').trim();
+
+  useEffect(() => {
+    setGenerating(false);
+    setGenerationError(null);
+    setSummarySuggestion(null);
+    setSummaryAccepted(false);
+    return () => { summaryRequest.current++; };
+  }, [summaryContent, editingPost?.id, userToken]);
+
+  const generateSummary = async () => {
+    const current = ++summaryRequest.current;
+    const isCurrent = () => current === summaryRequest.current;
+    clearSummary?.();
+    setGenerating(true);
+    setGenerationError(null);
+    setSummarySuggestion(null);
+    setSummaryAccepted(false);
+    try {
+      const jobId = await createSummary(summaryContent, userToken);
+      const job = await waitForWorker(jobId, userToken, isCurrent);
+      if (!isCurrent()) return;
+      const suggestion = extractWorkerText(job)?.trim();
+      if (!suggestion || suggestion.length > SUMMARY_MAX_LENGTH) {
+        setGenerationError('failed');
+      } else {
+        setSummarySuggestion(suggestion);
+      }
+    } catch (error) {
+      if (isCurrent()) setGenerationError(error instanceof ApiError && error.status === 413 ? 'size' : 'failed');
+    } finally {
+      if (isCurrent()) setGenerating(false);
+    }
+  };
+
   const handleUndoSummarySuggestion = () => {
     setSummary(summaryOriginalBody);
     setSummaryAccepted(false);
@@ -293,6 +342,7 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
       return;
     }
 
+    setSummaryOriginalBody(summary);
     setSummary(summarySuggestion);
     setSummaryAccepted(true);
   };
@@ -335,81 +385,84 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
       return;
     }
 
-    setSummary(generatedSummary);
+    setSummary(current => current || generatedSummary);
     setSummarySuggestion(generatedSummary);
     setSummaryAccepted(false);
   }, [generatedSummary]);
 
+  const newPost: CreatePostInput = {
+    title,
+    postType,
+    gist: summary,
+    heroImageFile: heroFile ?? undefined,
+    status,
+    searchBy: Array.from(
+      new Set([
+        postType,
+        title,
+        ...searchBy
+          .split(',')
+          .map((term) => term.trim())
+          .filter(Boolean)
+      ])
+    ),
+    additionalInfo,
+    content: sectionsState.map((s) => {
+      let video = s.videoLink ?? '';
+      if (video.includes('watch?v=')) video = video.replace('watch?v=', 'embed/');
+      if (video.includes('youtu.be/')) video = video.replace('youtu.be/', 'www.youtube.com/embed/');
+
+      return {
+        header: s.header,
+        content: s.body,
+        imageFile: s.imageFile,
+        image: s.image,
+        imgDescription: s.imageCaption,
+        video,
+        videoDescription: s.videoCaption
+      };
+    })
+  };
+
+  if (seriesEnabled) {
+    if (seriesMode === 'existing' && selectedSeriesId) {
+      newPost.seriesId = selectedSeriesId;
+      newPost.seriesPart = seriesPart;
+    }
+
+    if (seriesMode === 'new') {
+      const tags = newSeriesTags
+        .split(',')
+        .map((tag) => tag.trim())
+        .filter(Boolean);
+
+      newPost.newSeries = {
+        title: newSeriesTitle.trim(),
+        description: newSeriesDescription.trim(),
+        postType: newSeriesType,
+        searchBy: tags.length ? tags : [newSeriesTitle.trim()]
+      };
+      newPost.seriesPart = seriesPart;
+    }
+  }
+
+  const postBytes = postByteSize(newPost);
+  const tooLarge = postBytes > POST_BYTE_LIMIT;
+  const nearLimit = postBytes >= POST_BYTE_LIMIT * 0.8;
+  const canSave = !tooLarge && !!title.trim() && !missingSummary && !!(heroFile || heroImage) && !isSubmitting && isSeriesValid;
+
   const submit = async () => {
+    if (!canSave) return;
     if (heroImageError || Object.values(sectionImageErrors).some(Boolean)) {
-      setSubmitError('Please correct the image errors before saving.');
+      setSubmitError('ছবির আকার ও ফাইল পরীক্ষা করে চিহ্নিত সমস্যাগুলো ঠিক করুন।');
       return;
     }
-    if (missingSummary || !title || (!heroFile && !heroImage) || !isSeriesValid) return;
-
-    const newPost: CreatePostInput = {
-      title,
-      postType: postType,
-      gist: summary,
-      heroImageFile: heroFile ?? undefined,
-      status,
-      searchBy: Array.from(
-        new Set([
-          postType,
-          title,
-          ...searchBy
-            .split(',')
-            .map((term) => term.trim())
-            .filter(Boolean)
-        ])
-      ),
-      additionalInfo,
-      content: sectionsState.map((s) => {
-        let video = s.videoLink ?? '';
-        if (video.includes('watch?v=')) video = video.replace('watch?v=', 'embed/');
-        if (video.includes('youtu.be/')) video = video.replace('youtu.be/', 'www.youtube.com/embed/');
-
-        return {
-          header: s.header,
-          content: s.body,
-          imageFile: s.imageFile,
-          image: s.image,
-          imgDescription: s.imageCaption,
-          video,
-          videoDescription: s.videoCaption
-        };
-      })
-    };
-
-    if (seriesEnabled) {
-      if (seriesMode === 'existing' && selectedSeriesId) {
-        newPost.seriesId = selectedSeriesId;
-        newPost.seriesPart = seriesPart;
-      }
-
-      if (seriesMode === 'new') {
-        const tags = newSeriesTags
-          .split(',')
-          .map((tag) => tag.trim())
-          .filter(Boolean);
-
-        newPost.newSeries = {
-          title: newSeriesTitle.trim(),
-          description: newSeriesDescription.trim(),
-          postType: newSeriesType,
-          searchBy: tags.length ? tags : [newSeriesTitle.trim()]
-        };
-        newPost.seriesPart = seriesPart;
-      }
-    }
-    
-
     setIsSubmitting(true);
     setSubmitError('');
     try {
       await onCreate(newPost);
-    } catch {
-      setSubmitError('Post could not be created. Please check login and try again.');
+    } catch (error) {
+      setSubmitError(postSaveMessage(error));
     } finally {
       setIsSubmitting(false);
     }
@@ -488,23 +541,52 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
 
   return (
     <Paper sx={{ p: 4, mx: 'auto' }} elevation={3}>
+      {previewOpen && (
+        <DraftPreview onClose={() => setPreviewOpen(false)} post={{
+          ...mapPost({
+            ...newPost,
+            _id: editingPost?.id ?? 'preview',
+            createdAt: postedDate,
+            series: seriesEnabled ? {
+              title: newPost.newSeries?.title ?? seriesOptions.find(item => item.id === selectedSeriesId)?.title ?? editingPost?.series?.title,
+              part: seriesPart
+            } : undefined,
+            content: newPost.content.map((section, index) => ({
+              ...section,
+              _id: sectionsState[index].id,
+              image: sectionsState[index].imagePreview || section.image
+            }))
+          }),
+          heroImage
+        }} />
+      )}
       <Typography variant="h4" gutterBottom>
         {isEditMode ? 'পোস্ট সম্পাদনা করুন' : 'নতুন পোস্ট তৈরি করুন'}
       </Typography>
 
       <Stack spacing={3}>
-        {submitError && <Alert severity="error">{submitError}</Alert>}
+        <Box sx={{ position: 'sticky', top: { xs: 56, sm: 64 }, zIndex: 2, bgcolor: 'background.paper', py: 1 }}>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap">
+            {status === 'draft' && (
+              <Button size="small" startIcon={<VisibilityOutlined />} onClick={() => setPreviewOpen(true)}>প্রিভিউ</Button>
+            )}
+            <Typography variant="body2">পোস্টের আকার</Typography>
+            <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+              {(postBytes / 1024).toFixed(2)} / {POST_BYTE_LIMIT / 1024} KiB
+            </Typography>
+          </Stack>
+          <LinearProgress variant="determinate" aria-label="পোস্টের আকার" sx={{ mt: 0.5 }}
+            value={Math.min(100, postBytes * 100 / POST_BYTE_LIMIT)}
+            color={tooLarge ? 'error' : nearLimit ? 'warning' : 'primary'} />
+          {nearLimit && <Alert severity={tooLarge ? 'error' : 'warning'} sx={{ mt: 1, py: 0 }}>
+            {tooLarge
+              ? <>সীমা ছাড়িয়েছে। সংরক্ষণ করতে অন্তত {(postBytes - POST_BYTE_LIMIT).toLocaleString('bn-BD')} বাইট কমান। কিছু লেখা আলাদা পোস্টে সরিয়ে নিন।</>
+              : <>পোস্টের আকার সীমার কাছাকাছি। আর {(POST_BYTE_LIMIT - postBytes).toLocaleString('bn-BD')} বাইট বাকি। প্রয়োজনে পরের অংশ আলাদা পোস্টে লিখুন।</>}
+          </Alert>}
+        </Box>
         {summaryError && <Alert severity="error">{summaryError}</Alert>}
 
-        <TextField
-          label="শিরোনাম"
-          value={title}
-          onChange={(event) => setTitle(event.target.value)}
-          inputProps={{ maxLength: TITLE_MAX_LENGTH }}
-          helperText={`${title.length}/${TITLE_MAX_LENGTH}`}
-          FormHelperTextProps={{ sx: { textAlign: 'right' } }}
-          fullWidth
-        />
+        <SectionBodyInput label="শিরোনাম" rows={1} maxLength={TITLE_MAX_LENGTH} value={title} onChange={setTitle} />
 
         <TextField
           label="অতিরিক্ত তথ্য (ঐচ্ছিক)"
@@ -665,7 +747,8 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
                 </AccordionSummary>
                 <AccordionDetails>
                   <Paper sx={{ p: 2 }} elevation={0}>
-                    <TextField label="Section header" value={sec.header} onChange={(e) => setSectionsState((s) => s.map((x) => (x.id === sec.id ? { ...x, header: e.target.value } : x)))} fullWidth sx={{ mt: 1 }} />
+                    <SectionBodyInput label="Section header" rows={1} maxLength={150} value={sec.header}
+                      onChange={header => setSectionsState(current => current.map(x => x.id === sec.id ? { ...x, header } : x))} />
                     <SectionBodyInput
                       value={sec.body}
                       onChange={body => setSectionsState(current => current.map(x => x.id === sec.id ? {
@@ -771,18 +854,18 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
                 ২০০০ অক্ষর ছাড়িয়েছে যে অংশগুলো: {longSections.join(', ')}। স্বয়ংক্রিয় সারাংশ তৈরি বন্ধ আছে। নিজে সারাংশ লিখুন অথবা এই সুবিধা পেতে প্রতিটি অংশ ২০০০ অক্ষরের মধ্যে রাখুন।
               </Alert>
             )}
-            <TextField
-              required={summaryRequired}
-              label="সারাংশ"
-              value={summary}
-              onChange={(event) => setSummary(event.target.value)}
-              inputProps={{ maxLength: SUMMARY_MAX_LENGTH }}
-              helperText={`${summary.length}/${SUMMARY_MAX_LENGTH}`}
-              FormHelperTextProps={{ sx: { textAlign: 'right' } }}
-              multiline
-              rows={5}
-              fullWidth
-            />
+            <SectionBodyInput label="সারাংশ" required={summaryRequired} value={summary} rows={5}
+              maxLength={SUMMARY_MAX_LENGTH} onChange={text => { setSummary(text); setSummaryAccepted(false); }} />
+            {isEditMode && (
+              <Stack spacing={1} alignItems="flex-start" sx={{ mt: 1 }}>
+                <Button type="button" variant="outlined" startIcon={<AutoAwesomeIcon />} onClick={generateSummary}
+                  disabled={generating || summaryPending || isSubmitting || !!longSections.length || !summaryContent || summaryContent.length > 50000}>
+                  {generating ? 'সারাংশ তৈরি হচ্ছে…' : 'সারাংশ তৈরি করুন'}
+                </Button>
+                {summaryContent.length > 50000 && <Alert severity="warning">সারাংশ তৈরির জন্য সব অংশ মিলিয়ে ৫০,০০০ অক্ষরের মধ্যে রাখুন।</Alert>}
+                {generationError && <Alert severity="error">{generationError === 'size' ? 'সারাংশ তৈরির অনুরোধটি আকারসীমা ছাড়িয়েছে (413)। মূল লেখা না কমিয়ে নিজেই সারাংশ লিখে সংরক্ষণ করুন।' : 'সারাংশ তৈরি করা যায়নি। আবার চেষ্টা করুন।'}</Alert>}
+              </Stack>
+            )}
             {!longSections.length && summarySuggestion && (
               <Box sx={{ mt: 1.5, p: 2, borderRadius: 2, border: '1px solid rgba(0,0,0,0.12)', bgcolor: 'rgba(25, 118, 210, 0.06)' }}>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 1 }}>
@@ -809,7 +892,8 @@ export default function CreatePostPage({ onCreate, editingPost, generatedSummary
 
         </Box>
 
-        <Button variant="contained" onClick={submit} disabled={!title || missingSummary || (!heroFile && !heroImage) || isSubmitting || !isSeriesValid}>
+        {submitError && <Alert severity="error" onClose={() => setSubmitError('')}>{submitError}</Alert>}
+        <Button variant="contained" onClick={submit} disabled={!canSave}>
           {isEditMode ? 'পরিবর্তন সংরক্ষণ করুন' : 'পোস্ট তৈরি করুন'}
         </Button>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 1.5, alignItems: 'center' }}>

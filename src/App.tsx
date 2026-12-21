@@ -26,6 +26,7 @@ function App() {
   const [isLoadingPosts, setIsLoadingPosts] = useState(true);
 
   const [activeSummaryJobId, setActiveSummaryJobId] = useState<string | null>(null);
+  const [summaryPostId, setSummaryPostId] = useState<string | null>(null);
 
   const [generatedSummary, setGeneratedSummary] = useState<string | null>(null);
   const [summaryPending, setSummaryPending] = useState(false);
@@ -54,9 +55,9 @@ function App() {
 
     setEditFailed(false);
     setEditingPostFromApi(undefined);
-    if (!editingPostId) return;
+    if (!editingPostId || !user) return;
 
-    fetchPost(editingPostId)
+    fetchPost(editingPostId, user.token)
       .then((post) => {
         if (isMounted) {
           setEditingPostFromApi(post);
@@ -71,7 +72,7 @@ function App() {
     return () => {
       isMounted = false;
     };
-  }, [editingPostId]);
+  }, [editingPostId, user]);
 
   const handleLogin = async (email: string, password: string) => {
     const response = await loginAuthor(email, password);
@@ -98,6 +99,8 @@ function App() {
     if (!user) return;
 
     setGeneratedSummary(null);
+    setSummaryError(null);
+    setSummaryPostId(null);
     
     try {
       let response: CreatePostResponse;
@@ -124,6 +127,7 @@ function App() {
 
       // Auto-start polling for AI results
       if (response.summaryJobId) {
+        setSummaryPostId(response.post.id);
         setActiveSummaryJobId(response.summaryJobId);
         setSummaryPending(true);
       }
@@ -249,7 +253,7 @@ function App() {
             animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, clipPath: 'inset(0 0% 0 0%)' }}
             exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, clipPath: 'inset(0 8% 0 8%)' }}
             transition={{ duration: prefersReducedMotion ? 0.18 : 0.42, ease: [0.22, 1, 0.36, 1] }}
-            style={{ overflow: 'hidden', transformOrigin: 'center' }}
+            style={{ overflow: location.pathname === '/create' ? 'clip' : 'hidden', transformOrigin: 'center' }}
           >
             <Routes>
               <Route path="/" element={<HomePage posts={posts} sections={sections} isLoading={isLoadingPosts} />} />
@@ -264,7 +268,8 @@ function App() {
               />
               <Route path="/index" element={<SearchIndex posts={posts} isLoadingPosts={isLoadingPosts} />} />
               <Route path="/login" element={<LoginPage onLogin={handleLogin} />} />
-              <Route path="/register" element={<RegisterPage onRegister={handleRegister} />} />
+              {/* <Route path="/register" element={<RegisterPage onRegister={handleRegister} />} /> */}
+              <Route path="/register" element={<Navigate to="/login" replace />} />
               <Route
                 path="/admin"
                 element={user ? <AdminPage onShare={setSharePost} onDelete={handleDelete} onStatusChange={handleUpdateStatus} userToken={user.token} /> : <Navigate to="/login" replace />}
@@ -277,9 +282,9 @@ function App() {
                 <CreatePostPage 
                   onCreate={handleSavePost} 
                   editingPost={editingPost} 
-                  generatedSummary={generatedSummary} 
-                  summaryPending={summaryPending} 
-                  summaryError={summaryError} 
+                  generatedSummary={editingPostId === summaryPostId ? generatedSummary : null}
+                  summaryPending={editingPostId === summaryPostId && summaryPending}
+                  summaryError={editingPostId === summaryPostId ? summaryError : null}
                   userToken={user.token}
                   clearSummary={() => { setGeneratedSummary(null); setSummaryError(null); }} /> : <Navigate to="/login" replace />}
               />
@@ -290,7 +295,7 @@ function App() {
         </AnimatePresence>
       </Layout>
       {user && sharePost && <ShareDialog key={sharePost.id} token={user.token} authorName={user.name}
-        post={sharePost.id === editingPostId && !sharePost.summary && generatedSummary
+        post={sharePost.id === summaryPostId && !sharePost.summary && generatedSummary
           ? { ...sharePost, summary: generatedSummary } : sharePost}
         close={() => setSharePost(null)} />}
     </Box>

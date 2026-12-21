@@ -1,13 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { Alert, Box, Button, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
+import { selectedWord, type WordRange } from './selectedWord';
 
 export type InputLanguage = 'bn' | 'en';
-
-interface WordRange {
-  start: number;
-  end: number;
-  word: string;
-}
+const punctuation = /^\p{P}$/u;
 
 interface TextSuggestion {
   text: string;
@@ -72,7 +68,8 @@ export function LanguageControls({ label, language, onChange }: {
     </Box>
     {language === 'bn' && <Typography variant="body2" color="text.secondary">
       ইংরেজি অক্ষরে টাইপ করলে বাংলা শব্দের প্রস্তাব পাবেন। যেমন, ami লিখে ‘আমি’ বেছে নিন বা স্পেস চাপুন।
-      শুধু একটি শব্দ ইংরেজিতে রাখতে ‘ইংরেজিতে রাখুন’ চাপুন।
+      আগের কোনো শব্দ বদলাতে সেটি নির্বাচন করুন।
+      কমা বা পূর্ণচ্ছেদ দিলেও নির্বাচিত শব্দটি বসবে। শুধু একটি শব্দ ইংরেজিতে রাখতে ‘ইংরেজিতে রাখুন’ চাপুন।
     </Typography>}
   </Stack>;
 }
@@ -110,7 +107,7 @@ export default function SectionBodyInput({
       setLoading(true);
 
       try {
-        const response = await fetch(buildTransliterationUrl(wordRange.word), {
+        const response = await fetch(buildTransliterationUrl(wordRange.query ?? wordRange.word), {
           signal: controller.signal
         });
         if (!response.ok) throw new Error(`Transliteration request failed (${response.status})`);
@@ -128,10 +125,9 @@ export default function SectionBodyInput({
         const results = [...new Set(
           firstResult[1].filter((item): item is string => typeof item === 'string').slice(0, 5)
         )];
-        const candidates = results.map(text => ({ text, keepEnglish: text === wordRange.word }));
-        if (!candidates.some(candidate => candidate.keepEnglish)) {
-          candidates.push({ text: wordRange.word, keepEnglish: true });
-        }
+        const candidates = results.filter(text => text !== wordRange.word && text !== wordRange.query)
+          .map(text => ({ text, keepEnglish: false }));
+        candidates.push({ text: wordRange.word, keepEnglish: true });
         setSuggestions(candidates);
         setSelectedSuggestion(0);
       } catch {
@@ -151,7 +147,7 @@ export default function SectionBodyInput({
   }, [language, wordRange]);
 
   useEffect(() => {
-    if (!value) setWordRange(null);
+    setWordRange(current => current && value.slice(current.start, current.end) !== current.word ? null : current);
   }, [value]);
 
   useLayoutEffect(() => {
@@ -161,29 +157,58 @@ export default function SectionBodyInput({
     setPendingCaret(null);
   }, [pendingCaret, value, inputRef]);
 
-  const acceptSuggestion = (suggestion: string, addSpace = false) => {
-    if (!wordRange) return;
-    const replacement = `${suggestion}${addSpace ? ' ' : ''}`;
-    const nextValue = `${value.slice(0, wordRange.start)}${replacement}${value.slice(wordRange.end)}`;
+  const replaceRange = (start: number, end: number, replacement: string) => {
+    const nextValue = value.slice(0, start) + replacement + value.slice(end);
     if (maxLength && nextValue.length > maxLength) {
       setError(`সর্বোচ্চ ${maxLength} অক্ষর লিখতে পারবেন।`);
       return;
     }
     onChange(nextValue);
-    setPendingCaret(wordRange.start + replacement.length);
+    setPendingCaret(start + replacement.length);
     setWordRange(null);
     setSuggestions([]);
     setError('');
   };
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (language !== 'bn' || !suggestions.length) return;
+  const acceptSuggestion = (suggestion: string, suffix = '') => {
+    if (!wordRange) return;
+    if (wordRange.query && suffix === ' ' && value[wordRange.end] === ' ') suffix = '';
+    replaceRange(wordRange.start, wordRange.end, suggestion + suffix);
+  };
 
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (language !== 'bn' || event.nativeEvent.isComposing) return;
+
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      if ((event.key === '.' || event.code === 'Period') && inputRef.current) {
+        event.preventDefault();
+        const { selectionStart, selectionEnd } = inputRef.current;
+        if (selectionStart === null || selectionEnd === null) return;
+        const choice = suggestions[selectedSuggestion];
+        if (choice && wordRange?.end === selectionStart && selectionStart === selectionEnd) {
+          acceptSuggestion(choice.text + '।');
+        } else {
+          replaceRange(selectionStart, selectionEnd, '।');
+        }
+        return;
+      }
+      const digit = event.code.match(/^(?:Digit|Numpad)([1-5])$/)?.[1] ?? event.key;
+      if (/^[1-5]$/.test(digit)) {
+        const choice = suggestions[Number(digit) - 1];
+        if (choice && !choice.keepEnglish) {
+          event.preventDefault();
+          acceptSuggestion(choice.text);
+        }
+        return;
+      }
+    }
+
+    if (!suggestions.length) return;
     if (event.key === 'Enter' && event.altKey) {
       const englishSuggestion = suggestions.find(suggestion => suggestion.keepEnglish);
       if (englishSuggestion) {
         event.preventDefault();
-        acceptSuggestion(englishSuggestion.text, true);
+        acceptSuggestion(englishSuggestion.text, ' ');
       }
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
@@ -191,7 +216,11 @@ export default function SectionBodyInput({
       setSelectedSuggestion(current => (current + direction + suggestions.length) % suggestions.length);
     } else if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      acceptSuggestion(suggestions[selectedSuggestion].text, event.key === ' ');
+      acceptSuggestion(suggestions[selectedSuggestion].text, event.key === ' ' ? ' ' : '');
+    } else if (!event.altKey && !event.ctrlKey && !event.metaKey && punctuation.test(event.key)
+      && wordRange && inputRef.current?.selectionStart === wordRange.end && inputRef.current.selectionEnd === wordRange.end) {
+      event.preventDefault();
+      acceptSuggestion(suggestions[selectedSuggestion].text, event.key);
     } else if (event.key === 'Escape') {
       event.stopPropagation();
       setSuggestions([]);
@@ -208,7 +237,26 @@ export default function SectionBodyInput({
         required={required}
         inputProps={{ maxLength }}
         value={value}
+        onSelect={() => {
+          const input = inputRef.current;
+          if (language !== 'bn' || !input) return;
+          const { selectionStart: start, selectionEnd: end } = input;
+          if (start === null || end === null) return;
+          if (start !== end) {
+            setWordRange(selectedWord(input.value, start, end));
+          } else {
+            setWordRange(current => current?.query || current?.end !== start ? null : current);
+          }
+        }}
         onChange={event => {
+          // Mobile keyboards may insert punctuation without a usable keydown.
+          const input = event.nativeEvent as InputEvent;
+          if (language === 'bn' && wordRange && suggestions.length && !input.isComposing
+            && input.inputType === 'insertText' && input.data && punctuation.test(input.data)
+            && event.target.value === value.slice(0, wordRange.end) + input.data + value.slice(wordRange.end)) {
+            acceptSuggestion(suggestions[selectedSuggestion].text, input.data);
+            return;
+          }
           onChange(event.target.value);
           setWordRange(language === 'bn'
             ? getWordAtCursor(event.target.value, event.target.selectionStart ?? event.target.value.length)
@@ -226,19 +274,25 @@ export default function SectionBodyInput({
       {error && <Alert severity="error">{error}</Alert>}
       {suggestions.length > 0 && (
         <Box role="listbox" aria-label="লেখার সাজেশন" sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-          <Typography variant="caption" sx={{ width: '100%', display: { xs: 'none', md: 'block' } }}>একটি শব্দ ইংরেজিতে রাখতে Alt+Enter চাপুন।</Typography>
+          <Typography variant="caption" sx={{ width: '100%', display: { xs: 'none', md: 'block' } }}>বাংলা শব্দ বাছতে Alt ও তার নম্বর চাপুন। ইংরেজিতে রাখতে Alt+Enter এবং দাঁড়ি (।) দিতে Alt+. চাপুন।</Typography>
           {suggestions.map((suggestion, index) => (
             <Button
               key={`${suggestion.text}-${index}`}
               size="small"
               role="option"
+              aria-keyshortcuts={suggestion.keepEnglish ? 'Alt+Enter' : 'Alt+' + (index + 1)}
               aria-selected={selectedSuggestion === index}
               onMouseDown={event => event.preventDefault()}
               sx={{ minHeight: 44, textTransform: 'none', overflowWrap: 'anywhere', order: suggestion.keepEnglish ? -1 : 0 }}
               onClick={() => acceptSuggestion(suggestion.text)}
               variant={selectedSuggestion === index ? 'contained' : 'outlined'}
             >
-              {suggestion.keepEnglish ? `ইংরেজিতে রাখুন · ${suggestion.text}` : suggestion.text}
+              {!suggestion.keepEnglish && (
+                <Box component="kbd" aria-hidden="true" sx={{ mr: 0.75, fontSize: '0.8rem' }}>{index + 1}</Box>
+              )}
+              {suggestion.keepEnglish
+                ? `${wordRange?.query && wordRange.query !== wordRange.word ? 'আগের শব্দ রাখুন' : 'ইংরেজিতে রাখুন'} · ${suggestion.text}`
+                : suggestion.text}
             </Button>
           ))}
         </Box>

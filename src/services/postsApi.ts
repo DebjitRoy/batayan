@@ -1,3 +1,4 @@
+import { ApiError, PostImageError, validationField } from './postErrors';
 import { CommentItem, ContentSection, Post, WorkerJob } from '../types';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api';
@@ -155,7 +156,7 @@ const imageUrl = (value?: string | null) => {
     return 'https://images.unsplash.com/photo-1495567720989-cebdbdd97913?auto=format&fit=crop&w=1200&q=80';
   }
 
-  if (value.startsWith('http')) {
+  if (value.startsWith('http') || value.startsWith('data:image/')) {
     return value;
   }
 
@@ -262,7 +263,7 @@ const mapSections = (post: ApiPost): ContentSection[] => {
       ];
 };
 
-const mapPost = (post: ApiPost): Post => {
+export const mapPost = (post: ApiPost): Post => {
   const section = mapPostType(post.postType);
   const seriesData = post.series && typeof post.series === 'object' ? (post.series as any) : undefined;
 
@@ -314,7 +315,8 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, init);
 
   if (!response.ok) {
-    throw new Error(`Request failed with status ${response.status}`);
+    const body = response.status === 400 ? await response.json().catch(() => null) : null;
+    throw new ApiError(response.status, validationField(body?.details?.[0]?.path), path === '/series');
   }
 
   return response.json() as Promise<T>;
@@ -329,8 +331,8 @@ const mapSeries = (series: ApiSeries): SeriesItem => ({
   totalParts: series.totalParts ?? 0
 });
 
-export async function fetchSeriesList(): Promise<SeriesItem[]> {
-  const response = await requestJson<ApiListResponse<ApiSeries>>('/series');
+export async function fetchSeriesList(token: string): Promise<SeriesItem[]> {
+  const response = await requestJson<ApiListResponse<ApiSeries>>('/series?admin=true', { headers: authHeaders(token), cache: 'no-store' });
   return response.items.map(mapSeries);
 }
 
@@ -383,7 +385,7 @@ async function uploadPostImage(path: string, file: File, token: string) {
       headers: { 'Content-Type': file.type },
       body: file
     });
-    if (!response.ok) throw new Error(`Image upload failed (${response.status})`);
+    if (!response.ok) throw new ApiError(response.status);
     const saved = await requestJson<{ post: ApiPost }>(path, {
       method: 'PUT',
       headers: authHeaders(token),
@@ -467,8 +469,9 @@ export async function fetchLatestPost(postType?: string): Promise<Post | undefin
   return posts[0];
 }
 
-export async function fetchPost(postId: string): Promise<Post> {
-  const response = await requestJson<ApiPost>(`/posts/${postId}`);
+export async function fetchPost(postId: string, token?: string): Promise<Post> {
+  const response = await requestJson<ApiPost>(`/posts/${postId}${token ? '?admin=true' : ''}`,
+    token ? { headers: authHeaders(token), cache: 'no-store' } : undefined);
 
   return mapPost(response);
 }
@@ -500,51 +503,68 @@ export async function registerAuthor(email: string, password: string) {
   });
 }
 
-export async function createPost(input: CreatePostInput, token: string): Promise<CreatePostResponse> {
-  let seriesId = input.seriesId;
+export const POST_BYTE_LIMIT = 350 * 1024;
 
-  if (input.newSeries) {
-    const createdSeries = await createSeries(input.newSeries, token);
-    seriesId = createdSeries._id;
-  }
-
-  const response = await requestJson<any>('/posts', {
-    method: 'POST',
-    headers: authHeaders(token),
-    body: JSON.stringify({
-      title: input.title,
-      postType: normalizePostType(input.postType),
-      status: input.status ?? 'draft',
-      gist: input.gist,
-      content: input.content.map((section) => ({
-        header: section.header,
-        content: section.content,
-        image: section.image ?? '',
-        imgDescription: section.imgDescription ?? '',
-        video: section.video ?? '',
-        videoDescription: section.videoDescription ?? ''
-      })),
-      searchBy: input.searchBy,
-      additionalInfo: input.additionalInfo ?? '',
-      ...(seriesId ? { series: { seriesId, part: input.seriesPart ?? 1 } } : {})
-    })
+function serializePost(input: CreatePostInput, seriesId?: string) {
+  return JSON.stringify({
+    title: input.title,
+    postType: normalizePostType(input.postType),
+    status: input.status ?? 'draft',
+    gist: input.gist,
+    content: input.content.map((section) => ({
+      header: section.header,
+      content: section.content,
+      image: section.image ?? '',
+      imgDescription: section.imgDescription ?? '',
+      video: section.video ?? '',
+      videoDescription: section.videoDescription ?? ''
+    })),
+    searchBy: input.searchBy,
+    additionalInfo: input.additionalInfo ?? '',
+    ...(seriesId ? { series: { seriesId, part: input.seriesPart ?? 1 } } : {})
   });
+}
 
-  const createdPost = response.post || response;
-  let currentPost = createdPost;
+export function postByteSize(input: CreatePostInput) {
+  // New series get a 24-character ID before the post request is sent.
+  const id = input.newSeries ? '0'.repeat(24) : input.seriesId;
+  return new TextEncoder().encode(serializePost(input, id)).byteLength;
+}
 
-  if (input.heroImageFile) {
-    currentPost = await uploadPostImage(`/posts/${createdPost._id}/upload`, input.heroImageFile, token);
+export function createPost(input: CreatePostInput, token: string): Promise<CreatePostResponse> {
+  return savePost(input, token);
+}
+
+export function updatePost(postId: string, input: CreatePostInput, token: string): Promise<UpdatePostResponse> {
+  return savePost(input, token, postId);
+}
+
+async function savePost(input: CreatePostInput, token: string, postId?: string) {
+  if (postByteSize(input) > POST_BYTE_LIMIT) throw new ApiError(413);
+  const seriesId = input.newSeries ? (await createSeries(input.newSeries, token))._id : input.seriesId;
+  const response = await requestJson<ApiPost & { post?: ApiPost; summaryJobId?: string; grammerJobId?: string }>(
+    postId ? '/posts/' + postId : '/posts', {
+      method: postId ? 'PUT' : 'POST',
+      headers: authHeaders(token),
+      body: serializePost(input, seriesId)
+    }
+  );
+  const saved = response.post ?? response;
+  let currentPost = saved;
+  const path = '/posts/' + saved._id;
+  try {
+    if (input.heroImageFile) {
+      currentPost = await uploadPostImage(path + '/upload', input.heroImageFile, token);
+    }
+    for (const [index, section] of input.content.entries()) {
+      if (!section.imageFile) continue;
+      const sectionId = currentPost.content?.[index]?._id ?? saved.content?.[index]?._id;
+      if (!sectionId) throw new Error('Missing section for image upload');
+      currentPost = await uploadPostImage(path + '/sectionupload/' + sectionId, section.imageFile, token);
+    }
+  } catch (error) {
+    throw new PostImageError(error instanceof ApiError ? error.status : undefined);
   }
-
-  for (const [index, section] of input.content.entries()) {
-    const sectionId = currentPost.content?.[index]?._id ?? createdPost.content?.[index]?._id;
-    if (!section.imageFile) continue;
-    if (!sectionId) throw new Error('Missing section for image upload');
-
-    currentPost = await uploadPostImage(`/posts/${createdPost._id}/sectionupload/${sectionId}`, section.imageFile, token);
-  }
-
   return {
     post: mapPost(currentPost),
     summaryJobId: response.summaryJobId,
@@ -560,58 +580,6 @@ export async function updatePostStatus(postId: string, status: string, token: st
   });
 
   return mapPost(updatedPost);
-}
-
-export async function updatePost(postId: string, input: CreatePostInput, token: string): Promise<UpdatePostResponse> {
-  let seriesId = input.seriesId;
-
-  if (input.newSeries) {
-    const createdSeries = await createSeries(input.newSeries, token);
-    seriesId = createdSeries._id;
-  }
-
-  const response = await requestJson<any>(`/posts/${postId}`, {
-    method: 'PUT',
-    headers: authHeaders(token),
-    body: JSON.stringify({
-      title: input.title,
-      postType: normalizePostType(input.postType),
-      status: input.status ?? 'draft',
-      gist: input.gist,
-      content: input.content.map((section) => ({
-        header: section.header,
-        content: section.content,
-        image: section.image ?? '',
-        imgDescription: section.imgDescription ?? '',
-        video: section.video ?? '',
-        videoDescription: section.videoDescription ?? ''
-      })),
-      searchBy: input.searchBy,
-      additionalInfo: input.additionalInfo ?? '',
-      ...(seriesId ? { series: { seriesId, part: input.seriesPart ?? 1 } } : {})
-    })
-  });
-
-  const updatedPost = response.post || response;
-  let currentPost = updatedPost;
-
-  if (input.heroImageFile) {
-    currentPost = await uploadPostImage(`/posts/${postId}/upload`, input.heroImageFile, token);
-  }
-
-  for (const [index, section] of input.content.entries()) {
-    const sectionId = currentPost.content?.[index]?._id;
-    if (!section.imageFile) continue;
-    if (!sectionId) throw new Error('Missing section for image upload');
-
-    currentPost = await uploadPostImage(`/posts/${postId}/sectionupload/${sectionId}`, section.imageFile, token);
-  }
-
-  return {
-    post: mapPost(currentPost),
-    summaryJobId: response.summaryJobId,
-    grammerJobId: response.grammerJobId
-  };
 }
 
 export async function deletePost(postId: string, token: string) {

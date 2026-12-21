@@ -1,6 +1,10 @@
+import DraftPreview from '../components/DraftPreview';
+import VisibilityOutlined from '@mui/icons-material/VisibilityOutlined';
 import { useEffect, useState } from 'react';
 import { Alert, Skeleton, Box, Typography, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Paper, Button, IconButton, Tooltip, TextField, TableSortLabel, TablePagination, Select, MenuItem, Dialog, DialogTitle, DialogContent, DialogActions, Card, CardContent, CircularProgress, Stack } from '@mui/material';
 import EditIcon from '@mui/icons-material/Edit';
+import ContentCopyIcon from '@mui/icons-material/ContentCopy';
+import Snackbar from '@mui/material/Snackbar';
 import DeleteIcon from '@mui/icons-material/Delete';
 import SectionBodyInput from '../components/SectionBodyInput';
 import CommentIcon from '@mui/icons-material/Comment';
@@ -28,6 +32,18 @@ const postTypeOptions = [
 
 export default function AdminPage({ onShare, onDelete, onStatusChange, userToken }: AdminPageProps) {
   const navigate = useNavigate();
+  const [copied, setCopied] = useState(false);
+  const [manualLink, setManualLink] = useState('');
+
+  async function copyPostLink(id: string) {
+    const link = new URL('/post/' + id, window.location.origin).href;
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+    } catch {
+      setManualLink(link);
+    }
+  }
   const [query, setQuery] = useState('');
   const [postTypeFilter, setPostTypeFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -35,6 +51,7 @@ export default function AdminPage({ onShare, onDelete, onStatusChange, userToken
   const [order, setOrder] = useState<'asc' | 'desc'>('desc');
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(10);
+  const [previewId, setPreviewId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Post | null>(null);
   const [paginated, setAdminPosts] = useState<Post[]>([]);
   const [total, setTotal] = useState(0);
@@ -140,6 +157,7 @@ export default function AdminPage({ onShare, onDelete, onStatusChange, userToken
 
   return (
     <Box sx={{ display: 'grid', gap: 4 }}>
+      {previewId && <DraftPreview id={previewId} token={userToken} onClose={() => setPreviewId(null)} />}
       <Box>
         <Typography variant="h4" gutterBottom>
           অ্যাডমিন প্যানেল
@@ -244,6 +262,13 @@ export default function AdminPage({ onShare, onDelete, onStatusChange, userToken
                 </TableCell>
                 <TableCell>{post.postedDate}</TableCell>
                 <TableCell onClick={event => event.stopPropagation()} sx={{ cursor: 'default' }}>
+                  {post.status === 'draft' && (
+                    <Tooltip title="খসড়ার প্রিভিউ">
+                      <IconButton size="small" aria-label="Preview draft" onClick={() => setPreviewId(post.id)}>
+                        <VisibilityOutlined />
+                      </IconButton>
+                    </Tooltip>
+                  )}
                   <Tooltip title="সম্পাদনা">
                     <IconButton component={Link} to={`/create?edit=${post.id}`} size="small" aria-label="edit">
                       <EditIcon />
@@ -254,11 +279,18 @@ export default function AdminPage({ onShare, onDelete, onStatusChange, userToken
                       <CommentIcon />
                     </IconButton>
                   </Tooltip>
-                  {post.status === 'published' && <Tooltip title="WhatsApp-এ শেয়ার করুন">
-                    <IconButton size="small" color="success" aria-label="Share on WhatsApp" onClick={() => onShare(post)}>
-                      <WhatsAppIcon />
-                    </IconButton>
-                  </Tooltip>}
+                  {post.status === 'published' && <>
+                    <Tooltip title="পোস্টের লিংক কপি করুন">
+                      <IconButton size="small" aria-label="Copy post link" onClick={() => copyPostLink(post.id)}>
+                        <ContentCopyIcon />
+                      </IconButton>
+                    </Tooltip>
+                    <Tooltip title="WhatsApp-এ শেয়ার করুন">
+                      <IconButton size="small" color="success" aria-label="Share on WhatsApp" onClick={() => onShare(post)}>
+                        <WhatsAppIcon />
+                      </IconButton>
+                    </Tooltip>
+                  </>}
                   <Tooltip title="মুছে ফেলুন">
                     <IconButton size="small" color="error" aria-label="delete" onClick={() => setDeleteTarget(post)}>
                       <DeleteIcon />
@@ -279,6 +311,15 @@ export default function AdminPage({ onShare, onDelete, onStatusChange, userToken
           rowsPerPageOptions={[5,10,25]}
         />
       </TableContainer>
+
+      <Snackbar open={copied} autoHideDuration={2500} onClose={() => setCopied(false)} message="পোস্টের লিংক কপি হয়েছে।" />
+      <Dialog open={!!manualLink} onClose={() => setManualLink('')} fullWidth maxWidth="sm">
+        <DialogTitle>লিংকটি নিজে কপি করুন</DialogTitle>
+        <DialogContent>
+          <TextField fullWidth autoFocus value={manualLink} InputProps={{ readOnly: true }} onFocus={e => e.target.select()} />
+        </DialogContent>
+        <DialogActions><Button onClick={() => setManualLink('')}>বন্ধ করুন</Button></DialogActions>
+      </Dialog>
 
       <Dialog open={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)}>
         <DialogTitle>আপনি কি নিশ্চিত?</DialogTitle>
